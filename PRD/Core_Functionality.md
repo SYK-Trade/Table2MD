@@ -36,3 +36,16 @@ Create a chrome extension that extracts tables and their respective headings fro
 2. Implement Debounce Mechanism:
 - Use a debounce mechanism to optimize the performance of table highlighting when users hover over different tables in the popup interface.
 - Set the debounce delay to 500 milliseconds to balance responsiveness and performance.
+
+# Version: 1.4
+## Improvements:
+1. Enhanced Table Highlighting with Flash Animation:
+- Replace simple hover highlighting with a flash animation that provides visual feedback when tables are hovered.
+- Add smooth scroll behavior that centers the flashed table in the viewport for better user navigation.
+- Implement CSS keyframe animation with expanding outline and box-shadow effects for the flash effect.
+2. Refactored Global State Management:
+- Move all global variables (headingCache, cachedTables, highlightDebounceTimeout) to window properties with Table2MD namespace prefix to prevent conflicts with other scripts.
+- This ensures better isolation and prevents potential issues when multiple content scripts are injected on the same page.
+3. Project Rebranding:
+- Rename project from "DOM2MD" to "Table2MD" across all files (manifest.json, AGENTS.md, README.md, popup.html, background.js).
+- Update project documentation to reflect the new branding.
