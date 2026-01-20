@@ -26,3 +26,10 @@ Create a chrome extension that extracts tables and their respective headings fro
 - Allow the user to select which tables they want to export via a popup interface.
 - Highlight selected tables on the webpage for better visibility.
 - The table which is hovered over in the popup should be highlighted and focused on the webpage.
+
+# Version: 1.3
+## New Features:
+1. Ability to save preferences for future exports:
+- Allow users to save their table selection preferences.
+- Save preferences based on domain (not URL), for example, "example.com", so that when the user visits the same domain again, their previous preferences are automatically applied.
+- Allow users to opt-in or opt-out of saving preferences for each domain using toggle in the popup interface.

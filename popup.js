@@ -1,6 +1,145 @@
 let extractedTables = [];
 let pageTitle = '';
 let selectedTables = new Set();
+let currentDomain = '';
+
+function extractDomain(url) {
+  try {
+    const urlObj = new URL(url);
+    return urlObj.hostname;
+  } catch (e) {
+    return '';
+  }
+}
+
+async function savePreferences(domain, selectedIds) {
+  if (!domain) return;
+  
+  const prefs = {};
+  prefs[`prefs_${domain}`] = Array.from(selectedIds);
+  
+  return new Promise((resolve) => {
+    chrome.storage.local.set(prefs, resolve);
+  });
+}
+
+async function loadPreferences(domain) {
+  if (!domain) return null;
+  
+  const key = `prefs_${domain}`;
+  return new Promise((resolve) => {
+    chrome.storage.local.get(key, (result) => {
+      if (Object.prototype.hasOwnProperty.call(result, key)) {
+        const savedIds = result[key];
+        resolve(new Set(savedIds || []));
+      } else {
+        resolve(null);
+      }
+    });
+  });
+}
+
+async function clearPreferences(domain) {
+  if (!domain) return;
+  
+  const key = `prefs_${domain}`;
+  return new Promise((resolve) => {
+    chrome.storage.local.remove(key, resolve);
+  });
+}
+
+async function getAllPreferences() {
+  return new Promise((resolve) => {
+    chrome.storage.local.get(null, (result) => {
+      const prefs = {};
+      Object.keys(result).forEach(key => {
+        if (key.startsWith('prefs_')) {
+          const domain = key.replace('prefs_', '');
+          prefs[domain] = result[key];
+        }
+      });
+      resolve(prefs);
+    });
+  });
+}
+
+async function clearAllPreferences() {
+  return new Promise((resolve) => {
+    chrome.storage.local.get(null, (result) => {
+      const keysToRemove = Object.keys(result).filter(key => key.startsWith('prefs_'));
+      if (keysToRemove.length > 0) {
+        chrome.storage.local.remove(keysToRemove, resolve);
+      } else {
+        resolve();
+      }
+    });
+  });
+}
+
+async function savePrefsEnabled(domain, enabled) {
+  if (!domain) return;
+  
+  const key = `prefsEnabled_${domain}`;
+  return new Promise((resolve) => {
+    chrome.storage.local.set({ [key]: enabled }, resolve);
+  });
+}
+
+async function loadPrefsEnabled(domain) {
+  if (!domain) return true;
+  
+  const key = `prefsEnabled_${domain}`;
+  return new Promise((resolve) => {
+    chrome.storage.local.get(key, (result) => {
+      if (result[key] === undefined) {
+        resolve(true);
+      } else {
+        resolve(result[key]);
+      }
+    });
+  });
+}
+
+function showPreferencesPanel() {
+  const panel = document.getElementById('preferencesPanel');
+  panel.classList.add('visible');
+  loadPreferencesList();
+}
+
+function hidePreferencesPanel() {
+  const panel = document.getElementById('preferencesPanel');
+  panel.classList.remove('visible');
+}
+
+async function loadPreferencesList() {
+  const list = document.getElementById('preferencesList');
+  const prefs = await getAllPreferences();
+  const domains = Object.keys(prefs);
+  
+  if (domains.length === 0) {
+    list.innerHTML = '<p class="no-prefs">No saved preferences found.</p>';
+    return;
+  }
+  
+  list.innerHTML = domains.map(domain => {
+    const count = prefs[domain].length;
+    return `
+      <div class="preference-item">
+        <span class="domain-name">${domain}</span>
+        <span class="prefs-count">${count} table(s)</span>
+        <button class="clear-pref-btn" data-domain="${domain}">Clear</button>
+      </div>
+    `;
+  }).join('');
+  
+  list.querySelectorAll('.clear-pref-btn').forEach(btn => {
+    btn.addEventListener('click', async (e) => {
+      const domain = e.target.dataset.domain;
+      await clearPreferences(domain);
+      loadPreferencesList();
+    });
+  });
+}
 
 function sendMessageToTab(tabId, message, timeout = 2000) {
   return new Promise((resolve, reject) => {
@@ -98,19 +237,46 @@ async function extractTables() {
   const statusDiv = document.getElementById('status');
   const downloadBtn = document.getElementById('downloadBtn');
   const previewDiv = document.getElementById('preview');
-  const selectAllContainer = document.querySelector('.select-all-container');
+  const tableList = document.getElementById('tableList');
   const selectAllCheckbox = document.getElementById('selectAllCheckbox');
+  const prefsToggleContainer = document.getElementById('prefsToggleContainer');
   
   statusDiv.textContent = 'Extracting tables...';
-  statusDiv.className = 'status-loading';
+  statusDiv.className = 'status loading';
   previewDiv.innerHTML = '';
   downloadBtn.disabled = true;
   selectedTables.clear();
-  selectAllContainer.style.display = 'none';
+  tableList.classList.remove('visible');
+  prefsToggleContainer.classList.remove('visible');
   
   try {
     const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
     pageTitle = tab.title || 'tables';
+    currentDomain = extractDomain(tab.url);
+    
+    let savedPreferences = null;
+    let prefsEnabled = true;
+    if (currentDomain) {
+      savedPreferences = await loadPreferences(currentDomain);
+      prefsEnabled = await loadPrefsEnabled(currentDomain);
+    }
+    
+    const prefsToggle = document.getElementById('prefsToggle');
+    prefsToggleContainer.classList.add('visible');
+    prefsToggle.checked = prefsEnabled;
+    
+    prefsToggle.addEventListener('change', async (e) => {
+      if (currentDomain) {
+        await savePrefsEnabled(currentDomain, e.target.checked);
+        if (!e.target.checked) {
+          await clearPreferences(currentDomain);
+          // When disabling preferences, we keep current selection but stop saving
+        } else {
+          // When enabling preferences, we save current selection
+          savePreferences(currentDomain, selectedTables);
+        }
+      }
+    });
     
     if (!tab.url || tab.url.startsWith('chrome://') || tab.url.startsWith('chrome-extension://') || tab.url.startsWith('edge://')) {
       throw new Error('Cannot extract tables from browser pages');
@@ -141,23 +307,57 @@ async function extractTables() {
     
     if (extractedTables.length === 0) {
       statusDiv.textContent = 'No tables found on this page.';
-      statusDiv.className = 'status-warning';
+      statusDiv.className = 'status warning';
     } else {
-      statusDiv.textContent = `Extracted ${extractedTables.length} table(s).`;
-      statusDiv.className = 'status-success';
+      statusDiv.textContent = '';
+      statusDiv.className = 'status success';
       downloadBtn.disabled = false;
-      selectAllContainer.style.display = 'block';
+      tableList.classList.add('visible');
       
       extractedTables.forEach((table) => {
         const tableDiv = document.createElement('div');
         tableDiv.className = 'table-preview';
         tableDiv.dataset.tableId = table.id;
         
+        const label = document.createElement('label');
+        label.className = 'table-checkbox-label';
+        
         const checkbox = document.createElement('input');
         checkbox.type = 'checkbox';
         checkbox.className = 'table-checkbox';
-        checkbox.checked = true;
+        
+        // If we have saved preferences, use them. 
+        // If not (first time on domain or prefs cleared), default to checked.
+        if (savedPreferences !== null) {
+          checkbox.checked = savedPreferences.has(table.id);
+        } else {
+          checkbox.checked = true;
+        }
+        
         checkbox.dataset.tableId = table.id;
+        
+        const checkmark = document.createElement('span');
+        checkmark.className = 'checkmark';
+        
+        label.appendChild(checkbox);
+        label.appendChild(checkmark);
+        
+        const infoDiv = document.createElement('div');
+        infoDiv.className = 'table-info';
+        
+        const heading = document.createElement('div');
+        heading.className = 'table-heading';
+        heading.textContent = table.heading;
+        
+        const rows = document.createElement('div');
+        rows.className = 'table-rows';
+        rows.textContent = `${table.data.length} rows`;
+        
+        infoDiv.appendChild(heading);
+        infoDiv.appendChild(rows);
+        
+        tableDiv.appendChild(label);
+        tableDiv.appendChild(infoDiv);
         
         checkbox.addEventListener('change', (e) => {
           if (e.target.checked) {
@@ -166,14 +366,19 @@ async function extractTables() {
             selectedTables.delete(table.id);
           }
           updateSelectAllCheckbox();
+          updateSelectionCounter();
+          if (currentDomain && prefsToggle.checked) {
+            savePreferences(currentDomain, selectedTables);
+          }
         });
         
-        const label = document.createElement('label');
-        label.className = 'checkbox-label';
-        label.textContent = `<strong>${table.heading}</strong> - ${table.data.length} row(s)`;
-        
-        tableDiv.appendChild(checkbox);
-        tableDiv.appendChild(label);
+        tableDiv.addEventListener('click', (e) => {
+          // If the click wasn't on the checkbox or its label (to avoid double toggle)
+          if (!e.target.closest('.table-checkbox-label')) {
+            checkbox.checked = !checkbox.checked;
+            checkbox.dispatchEvent(new Event('change'));
+          }
+        });
         
         tableDiv.addEventListener('mouseenter', () => {
           sendMessageToTab(tab.id, { action: 'highlightTable', tableId: table.id }).catch(() => {});
@@ -184,14 +389,18 @@ async function extractTables() {
         });
         
         previewDiv.appendChild(tableDiv);
-        selectedTables.add(table.id);
+        
+        if (checkbox.checked) {
+          selectedTables.add(table.id);
+        }
       });
       
-      selectAllCheckbox.checked = true;
+      selectAllCheckbox.checked = selectedTables.size === extractedTables.length;
+      updateSelectionCounter();
     }
   } catch (error) {
     statusDiv.textContent = 'Error: Please refresh the page and try again.';
-    statusDiv.className = 'status-error';
+    statusDiv.className = 'status error';
     console.error('Extraction error:', error);
   }
 }
@@ -209,8 +418,16 @@ function updateSelectAllCheckbox() {
   selectAllCheckbox.checked = allChecked;
 }
 
-document.addEventListener('DOMContentLoaded', () => {
-  document.getElementById('extractBtn').addEventListener('click', extractTables);
+function updateSelectionCounter() {
+  const counter = document.getElementById('selectionCounter');
+  const count = selectedTables.size;
+  const total = extractedTables.length;
+  counter.textContent = `tables selected: ${count}/${total}`;
+}
+
+document.addEventListener('DOMContentLoaded', async () => {
+  await extractTables();
+  
   document.getElementById('downloadBtn').addEventListener('click', downloadMarkdown);
   
   document.getElementById('selectAllCheckbox').addEventListener('change', (e) => {
@@ -226,5 +443,28 @@ document.addEventListener('DOMContentLoaded', () => {
         selectedTables.delete(tableId);
       }
     });
+    
+    updateSelectionCounter();
+    
+    if (currentDomain && document.getElementById('prefsToggle').checked) {
+      savePreferences(currentDomain, selectedTables);
+    }
+  });
+  
+  document.getElementById('managePrefsBtn').addEventListener('click', showPreferencesPanel);
+  
+  document.getElementById('closePrefsBtn').addEventListener('click', hidePreferencesPanel);
+  
+  document.getElementById('preferencesPanel').addEventListener('click', (e) => {
+    if (e.target.id === 'preferencesPanel') {
+      hidePreferencesPanel();
+    }
+  });
+  
+  document.getElementById('clearAllPrefsBtn').addEventListener('click', async () => {
+    if (confirm('Clear all saved preferences?')) {
+      await clearAllPreferences();
+      loadPreferencesList();
+    }
   });
 });

@@ -6,21 +6,60 @@
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
-  <div class="container">
-    <h1>Table Extractor</h1>
-    <div class="buttons">
-      <button id="extractBtn">Extract Tables</button>
-      <button id="downloadBtn" disabled>Download Markdown</button>
-    </div>
-    <div id="status"></div>
-    <div id="tableList">
-      <div class="select-all-container" style="display: none;">
-        <label class="checkbox-label">
-          <input type="checkbox" id="selectAllCheckbox">
-          <span>Select All</span>
+  <div class="popup">
+    <header class="header">
+      <h1 class="title">Table Extractor</h1>
+      <p class="subtitle">Extract tables to Markdown</p>
+    </header>
+
+    <main class="main">
+      <div id="status" class="status"></div>
+
+      <div id="tableList" class="table-list">
+        <div class="table-list-header">
+          <label class="checkbox-label">
+            <input type="checkbox" id="selectAllCheckbox">
+            <span class="checkmark"></span>
+            <span>Select All</span>
+          </label>
+          <span id="selectionCounter" class="selection-counter"></span>
+        </div>
+        <div id="preview" class="preview-list"></div>
+      </div>
+
+      <div id="prefsToggleContainer" class="prefs-toggle">
+        <label class="toggle-label">
+          <input type="checkbox" id="prefsToggle">
+          <span class="toggle-slider"></span>
+          <span>Save preferences</span>
         </label>
       </div>
-      <div id="preview"></div>
+
+      <div class="preferences-section">
+        <button id="managePrefsBtn" class="link-btn">Manage saved preferences</button>
+      </div>
+    </main>
+
+    <footer class="footer">
+      <button id="downloadBtn" class="primary-btn" disabled>
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+          <polyline points="7 10 12 15 17 10"/>
+          <line x1="12" y1="15" x2="12" y2="3"/>
+        </svg>
+        Download Markdown
+      </button>
+    </footer>
+
+    <div id="preferencesPanel" class="preferences-panel">
+      <div class="preferences-panel-content">
+        <div class="preferences-header">
+          <h3>Saved Preferences</h3>
+          <button id="closePrefsBtn" class="close-btn">&times;</button>
+        </div>
+        <div id="preferencesList" class="preferences-list"></div>
+        <button id="clearAllPrefsBtn" class="clear-btn">Clear All</button>
+      </div>
     </div>
   </div>
   <script src="popup.js"></script>
