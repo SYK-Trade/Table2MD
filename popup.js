@@ -86,13 +86,13 @@ async function savePrefsEnabled(domain, enabled) {
 }
 
 async function loadPrefsEnabled(domain) {
-  if (!domain) return true;
+  if (!domain) return false;
   
   const key = `prefsEnabled_${domain}`;
   return new Promise((resolve) => {
     chrome.storage.local.get(key, (result) => {
       if (result[key] === undefined) {
-        resolve(true);
+        resolve(false);
       } else {
         resolve(result[key]);
       }
@@ -381,11 +381,11 @@ async function extractTables() {
         });
         
         tableDiv.addEventListener('mouseenter', () => {
-          sendMessageToTab(tab.id, { action: 'highlightTable', tableId: table.id }).catch(() => {});
+          sendMessageToTab(tab.id, { action: 'flashTable', tableId: table.id }).catch(() => {});
         });
         
         tableDiv.addEventListener('mouseleave', () => {
-          sendMessageToTab(tab.id, { action: 'unhighlightTable', tableId: table.id }).catch(() => {});
+          sendMessageToTab(tab.id, { action: 'unflashTable', tableId: table.id }).catch(() => {});
         });
         
         previewDiv.appendChild(tableDiv);
@@ -465,6 +465,16 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (confirm('Clear all saved preferences?')) {
       await clearAllPreferences();
       loadPreferencesList();
+    }
+  });
+  
+  window.addEventListener('unload', async () => {
+    try {
+      const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+      if (tab && tab.url && !tab.url.startsWith('chrome://') && !tab.url.startsWith('chrome-extension://') && !tab.url.startsWith('edge://')) {
+        await sendMessageToTab(tab.id, { action: 'clearAllHighlights' }).catch(() => {});
+      }
+    } catch (err) {
     }
   });
 });

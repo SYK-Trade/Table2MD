@@ -1,4 +1,6 @@
-let headingCache = null;
+if (!window.table2MD_headingCache) {
+  window.table2MD_headingCache = null;
+}
 
 function buildHeadingCache() {
   const allHeadings = document.querySelectorAll('h1, h2, h3, h4, h5, h6');
@@ -15,15 +17,15 @@ function buildHeadingCache() {
 }
 
 function findClosestHeading(table) {
-  if (!headingCache) {
-    headingCache = buildHeadingCache();
+  if (!window.table2MD_headingCache) {
+    window.table2MD_headingCache = buildHeadingCache();
   }
 
   const tablePos = getNodePosition(table);
   let closestHeading = null;
   let closestDistance = Infinity;
 
-  for (const heading of headingCache) {
+  for (const heading of window.table2MD_headingCache) {
     if (table.contains(heading.element)) {
       continue;
     }
@@ -91,15 +93,19 @@ function extractTableData(table) {
   return rows;
 }
 
-let cachedTables = [];
-let highlightDebounceTimeout = null;
+if (!window.table2MD_cachedTables) {
+  window.table2MD_cachedTables = [];
+}
+if (!window.table2MD_highlightDebounceTimeout) {
+  window.table2MD_highlightDebounceTimeout = null;
+}
 
 function debounceHighlight(callback, tableId, delay = 500) {
-  if (highlightDebounceTimeout) {
-    clearTimeout(highlightDebounceTimeout);
+  if (window.table2MD_highlightDebounceTimeout) {
+    clearTimeout(window.table2MD_highlightDebounceTimeout);
   }
 
-  highlightDebounceTimeout = setTimeout(() => {
+  window.table2MD_highlightDebounceTimeout = setTimeout(() => {
     callback(tableId);
   }, delay);
 }
@@ -122,13 +128,13 @@ function extractTables() {
     }
   });
 
-  cachedTables = Array.from(allTables);
-  headingCache = null;
+  window.table2MD_cachedTables = Array.from(allTables);
+  window.table2MD_headingCache = null;
   return tables;
 }
 
 function highlightTable(tableId) {
-  const table = cachedTables[tableId] || document.querySelectorAll('table')[tableId];
+  const table = window.table2MD_cachedTables[tableId] || document.querySelectorAll('table')[tableId];
   
   if (table) {
     table.style.outline = '3px solid #ffeb3b';
@@ -138,21 +144,75 @@ function highlightTable(tableId) {
 }
 
 function unhighlightTable(tableId) {
-  const table = cachedTables[tableId] || document.querySelectorAll('table')[tableId];
+  const table = window.table2MD_cachedTables[tableId] || document.querySelectorAll('table')[tableId];
   
   if (table) {
     table.style.outline = '';
     table.style.outlineOffset = '';
+    table.classList.remove('table2md-flash');
+    table.style.animation = '';
+    table.style.boxShadow = '';
+  }
+}
+
+function flashTable(tableId) {
+  const table = window.table2MD_cachedTables[tableId] || document.querySelectorAll('table')[tableId];
+  
+  if (table) {
+    table.classList.remove('table2md-flash');
+    void table.offsetWidth;
+    table.classList.add('table2md-flash');
+    table.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }
+}
+
+function unflashTable(tableId) {
+  const table = window.table2MD_cachedTables[tableId] || document.querySelectorAll('table')[tableId];
+  
+  if (table) {
+    table.classList.remove('table2md-flash');
   }
 }
 
 function clearAllHighlights() {
-  const allTables = cachedTables.length > 0 ? cachedTables : document.querySelectorAll('table');
+  const allTables = window.table2MD_cachedTables.length > 0 ? window.table2MD_cachedTables : document.querySelectorAll('table');
   allTables.forEach(table => {
     table.style.outline = '';
     table.style.outlineOffset = '';
+    table.classList.remove('table2md-flash');
+    table.style.animation = '';
+    table.style.boxShadow = '';
   });
 }
+
+function injectFlashStyles() {
+  if (document.getElementById('table2md-flash-styles')) return;
+  
+  const style = document.createElement('style');
+  style.id = 'table2md-flash-styles';
+  style.textContent = `
+    @keyframes table2md-flash-animation {
+      0%, 100% {
+        outline: 3px solid #ffeb3b;
+        outline-offset: 2px;
+        box-shadow: 0 0 0 0 rgba(255, 235, 59, 0.4);
+        background-color: transparent;
+      }
+      50% {
+        outline: 4px solid #ffc107;
+        outline-offset: 4px;
+        box-shadow: 0 0 20px 5px rgba(255, 193, 7, 0.3);
+        background-color: rgba(255, 235, 59, 0.2);
+      }
+    }
+    .table2md-flash {
+      animation: table2md-flash-animation 1s ease-in-out;
+    }
+  `;
+  document.head.appendChild(style);
+}
+
+injectFlashStyles();
 
 chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
   if (request.action === 'ping') {
@@ -165,12 +225,12 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
     sendResponse({ tables: tables });
   }
 
-  if (request.action === 'highlightTable') {
-    debounceHighlight(highlightTable, request.tableId);
+  if (request.action === 'flashTable') {
+    debounceHighlight(flashTable, request.tableId);
   }
 
-  if (request.action === 'unhighlightTable') {
-    debounceHighlight(unhighlightTable, request.tableId);
+  if (request.action === 'unflashTable') {
+    debounceHighlight(unflashTable, request.tableId);
   }
 
   if (request.action === 'clearAllHighlights') {
