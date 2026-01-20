@@ -1,6 +1,6 @@
 {
   "manifest_version": 3,
-  "name": "DOM2MD",
+  "name": "Table2MD",
   "version": "1.3",
   "description": "Extract tables and their headings from webpages to markdown",
   "permissions": [

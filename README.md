@@ -1,27 +1,24 @@
-# Table Extractor
-
 <div align="center">
-  <img src="logo.svg" alt="Table Extractor Logo" width="128" height="128">
-</div>
+  <a href="#">
+    <img src="logo.svg" alt="Table2MD Logo" width="80" height="80" style="vertical-align: middle; margin-right: 16px;">
+  </a>
 
-<div align="center">
 
-A Chrome Extension (Manifest V3) that extracts tables and their associated headings from webpages and exports them to Markdown files.
-
+  **Table2MD** - A Chrome Extension (Manifest V3) that extracts tables and their associated headings from webpages and exports them to Markdown files.
 </div>
 
 
 
 ## Features
 
-| Feature | Description |
-|---------|-------------|
-| **Table Extraction** | Automatically detects and extracts all HTML tables from the current page |
-| **Heading Detection** | Smartly pairs tables with their nearest preceding headings for context |
-| **Live Selection** | Choose exactly which tables you want to export using a simple checkbox interface |
-| **Visual Highlighting** | Hover over a table in the extension popup to see it highlighted with a yellow outline on the webpage |
-| **Persistent Preferences** | Save your table selections per domain so they remain consistent across page reloads |
-| **Markdown Export** | Download selected tables as a single, well-formatted Markdown file |
+| Feature                    | Description                                                                                          |
+| -------------------------- | ---------------------------------------------------------------------------------------------------- |
+| **Table Extraction**       | Automatically detects and extracts all HTML tables from the current page                             |
+| **Heading Detection**      | Smartly pairs tables with their nearest preceding headings for context                               |
+| **Live Selection**         | Choose exactly which tables you want to export using a simple checkbox interface                     |
+| **Visual Highlighting**    | Hover over a table in the extension popup to see it highlighted with a yellow outline on the webpage |
+| **Persistent Preferences** | Save your table selections per domain so they remain consistent across page reloads                  |
+| **Markdown Export**        | Download selected tables as a single, well-formatted Markdown file                                   |
 
 
 ## Installation
