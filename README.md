@@ -8,11 +8,9 @@
 
 A Chrome Extension (Manifest V3) that extracts tables and their associated headings from webpages and exports them to Markdown files.
 
-[![Chrome Web Store](https:///img.shields.io/badgeChrome-Extension-blue)](https://chrome.google.com/webstore)
-
 </div>
 
----
+
 
 ## Features
 
@@ -25,7 +23,6 @@ A Chrome Extension (Manifest V3) that extracts tables and their associated headi
 | **Persistent Preferences** | Save your table selections per domain so they remain consistent across page reloads |
 | **Markdown Export** | Download selected tables as a single, well-formatted Markdown file |
 
----
 
 ## Installation
 
@@ -35,7 +32,6 @@ A Chrome Extension (Manifest V3) that extracts tables and their associated headi
 4. Enable **Developer mode** using the toggle in the top-right corner
 5. Click **Load unpacked** and select the directory containing the extension files
 
----
 
 ## Usage
 
@@ -45,7 +41,6 @@ A Chrome Extension (Manifest V3) that extracts tables and their associated headi
 4. (Optional) Toggle "Save selection for this domain" to persist your choices
 5. Click **Download Markdown** to save the tables to your computer
 
----
 
 ## Project Structure
 
@@ -60,16 +55,9 @@ Table Extractor/
 └── logo.svg           # Extension logo
 ```
 
----
 
 ## Technical Details
 
 - **Language**: Vanilla JavaScript (ES6+), HTML5, CSS3
 - **API**: Uses Chrome Extension Manifest V3 APIs (`chrome.scripting`, `chrome.storage`, `chrome.tabs`)
 - **No Dependencies**: Built without external libraries or frameworks for maximum performance and security
-
----
-
-## License
-
-MIT
