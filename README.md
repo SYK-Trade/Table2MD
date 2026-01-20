@@ -42,20 +42,6 @@ A Chrome Extension (Manifest V3) that extracts tables and their associated headi
 5. Click **Download Markdown** to save the tables to your computer
 
 
-## Project Structure
-
-```
-Table Extractor/
-├── manifest.json      # Extension configuration and permissions
-├── popup.html         # User interface for the extension popup
-├── popup.js           # Logic for the extension popup
-├── content.js         # Script injected into webpages to detect and highlight tables
-├── background.js      # Service worker for background tasks
-├── styles.css         # Styling for the extension popup
-└── logo.svg           # Extension logo
-```
-
-
 ## Technical Details
 
 - **Language**: Vanilla JavaScript (ES6+), HTML5, CSS3
