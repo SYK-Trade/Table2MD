@@ -33,3 +33,6 @@ Create a chrome extension that extracts tables and their respective headings fro
 - Allow users to save their table selection preferences.
 - Save preferences based on domain (not URL), for example, "example.com", so that when the user visits the same domain again, their previous preferences are automatically applied.
 - Allow users to opt-in or opt-out of saving preferences for each domain using toggle in the popup interface.
+2. Implement Debounce Mechanism:
+- Use a debounce mechanism to optimize the performance of table highlighting when users hover over different tables in the popup interface.
+- Set the debounce delay to 500 milliseconds to balance responsiveness and performance.

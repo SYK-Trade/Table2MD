@@ -1,39 +1,46 @@
-function findClosestHeading(table) {
+let headingCache = null;
+
+function buildHeadingCache() {
   const allHeadings = document.querySelectorAll('h1, h2, h3, h4, h5, h6');
+  const cache = [];
+
+  allHeadings.forEach(heading => {
+    cache.push({
+      element: heading,
+      position: getNodePosition(heading)
+    });
+  });
+
+  return cache;
+}
+
+function findClosestHeading(table) {
+  if (!headingCache) {
+    headingCache = buildHeadingCache();
+  }
+
+  const tablePos = getNodePosition(table);
   let closestHeading = null;
   let closestDistance = Infinity;
-  
-  allHeadings.forEach(heading => {
-    if (table.contains(heading)) {
-      return;
+
+  for (const heading of headingCache) {
+    if (table.contains(heading.element)) {
+      continue;
     }
-    
-    if (heading.contains(table)) {
-      const headingChildren = Array.from(heading.querySelectorAll('*'));
-      let found = false;
-      for (const child of headingChildren) {
-        if (child === table) {
-          found = true;
-          closestHeading = heading;
-          closestDistance = 0;
-          break;
-        }
-      }
-      return;
+
+    if (heading.element.contains(table)) {
+      return heading.element;
     }
-    
-    const tablePos = getNodePosition(table);
-    const headingPos = getNodePosition(heading);
-    
-    if (headingPos < tablePos) {
-      const distance = tablePos - headingPos;
+
+    if (heading.position < tablePos) {
+      const distance = tablePos - heading.position;
       if (distance < closestDistance) {
         closestDistance = distance;
-        closestHeading = heading;
+        closestHeading = heading.element;
       }
     }
-  });
-  
+  }
+
   return closestHeading;
 }
 
@@ -85,15 +92,26 @@ function extractTableData(table) {
 }
 
 let cachedTables = [];
+let highlightDebounceTimeout = null;
+
+function debounceHighlight(callback, tableId, delay = 500) {
+  if (highlightDebounceTimeout) {
+    clearTimeout(highlightDebounceTimeout);
+  }
+
+  highlightDebounceTimeout = setTimeout(() => {
+    callback(tableId);
+  }, delay);
+}
 
 function extractTables() {
   const tables = [];
   const allTables = document.querySelectorAll('table');
-  
+
   allTables.forEach((table, index) => {
     const heading = findClosestHeading(table);
     const tableData = extractTableData(table);
-    
+
     if (tableData.length > 0) {
       table.dataset.tableId = index;
       tables.push({
@@ -105,6 +123,7 @@ function extractTables() {
   });
 
   cachedTables = Array.from(allTables);
+  headingCache = null;
   return tables;
 }
 
@@ -140,20 +159,20 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
     sendResponse({ status: 'ok' });
     return true;
   }
-  
+
   if (request.action === 'extractTables') {
     const tables = extractTables();
     sendResponse({ tables: tables });
   }
-  
+
   if (request.action === 'highlightTable') {
-    highlightTable(request.tableId);
+    debounceHighlight(highlightTable, request.tableId);
   }
-  
+
   if (request.action === 'unhighlightTable') {
-    unhighlightTable(request.tableId);
+    debounceHighlight(unhighlightTable, request.tableId);
   }
-  
+
   if (request.action === 'clearAllHighlights') {
     clearAllHighlights();
   }
