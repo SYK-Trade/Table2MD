@@ -1,10 +1,10 @@
 # AGENTS.md
 
-This file contains guidelines and commands for agentic coding agents working on the Table Extractor Chrome extension.
+This file contains guidelines and commands for agentic coding agents working on the DOM2MD Chrome extension.
 
 ## Project Overview
 
-Table Extractor is a Chrome Extension (Manifest V3) that extracts tables and their headings from webpages and exports them to Markdown files. The extension allows users to:
+DOM2MD is a Chrome Extension (Manifest V3) that extracts tables and their headings from webpages and exports them to Markdown files. The extension allows users to:
 - Extract all tables from the current page
 - Select which tables to export
 - Highlight tables on hover for better visibility
