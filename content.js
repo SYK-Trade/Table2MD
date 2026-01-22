@@ -1,19 +1,15 @@
+// Configuration constants
+const CONFIG = {
+  HIGHLIGHT_DEBOUNCE_DELAY: 500
+};
+
 if (!window.table2MD_headingCache) {
   window.table2MD_headingCache = null;
 }
 
 function buildHeadingCache() {
   const allHeadings = document.querySelectorAll('h1, h2, h3, h4, h5, h6');
-  const cache = [];
-
-  allHeadings.forEach(heading => {
-    cache.push({
-      element: heading,
-      position: getNodePosition(heading)
-    });
-  });
-
-  return cache;
+  return Array.from(allHeadings);
 }
 
 function findClosestHeading(table) {
@@ -21,56 +17,30 @@ function findClosestHeading(table) {
     window.table2MD_headingCache = buildHeadingCache();
   }
 
-  const tablePos = getNodePosition(table);
+  const headings = window.table2MD_headingCache;
   let closestHeading = null;
-  let closestDistance = Infinity;
 
-  for (const heading of window.table2MD_headingCache) {
-    if (table.contains(heading.element)) {
+  for (let i = headings.length - 1; i >= 0; i--) {
+    const heading = headings[i];
+
+    if (table.contains(heading)) {
       continue;
     }
 
-    if (heading.element.contains(table)) {
-      return heading.element;
+    if (heading.contains(table)) {
+      return heading;
     }
 
-    if (heading.position < tablePos) {
-      const distance = tablePos - heading.position;
-      if (distance < closestDistance) {
-        closestDistance = distance;
-        closestHeading = heading.element;
-      }
+    const position = table.compareDocumentPosition(heading);
+    const precedes = (position & Node.DOCUMENT_POSITION_PRECEDING) !== 0;
+
+    if (precedes) {
+      closestHeading = heading;
+      break;
     }
   }
 
   return closestHeading;
-}
-
-function getNodePosition(node) {
-  let position = 0;
-  let current = node;
-  
-  while (current) {
-    let sibling = current.previousSibling;
-    while (sibling) {
-      position += countDescendants(sibling) + 1;
-      sibling = sibling.previousSibling;
-    }
-    current = current.parentNode;
-  }
-  
-  return position;
-}
-
-function countDescendants(node) {
-  if (!node.childNodes || node.childNodes.length === 0) {
-    return 0;
-  }
-  let count = node.childNodes.length;
-  for (const child of node.childNodes) {
-    count += countDescendants(child);
-  }
-  return count;
 }
 
 function extractTableData(table) {
@@ -100,7 +70,7 @@ if (!window.table2MD_highlightDebounceTimeout) {
   window.table2MD_highlightDebounceTimeout = null;
 }
 
-function debounceHighlight(callback, tableId, delay = 500) {
+function debounceHighlight(callback, tableId, delay = CONFIG.HIGHLIGHT_DEBOUNCE_DELAY) {
   if (window.table2MD_highlightDebounceTimeout) {
     clearTimeout(window.table2MD_highlightDebounceTimeout);
   }
@@ -133,30 +103,12 @@ function extractTables() {
   return tables;
 }
 
-function highlightTable(tableId) {
-  const table = window.table2MD_cachedTables[tableId] || document.querySelectorAll('table')[tableId];
-  
-  if (table) {
-    table.style.outline = '3px solid #ffeb3b';
-    table.style.outlineOffset = '2px';
-    table.scrollIntoView({ behavior: 'smooth', block: 'center' });
-  }
-}
-
-function unhighlightTable(tableId) {
-  const table = window.table2MD_cachedTables[tableId] || document.querySelectorAll('table')[tableId];
-  
-  if (table) {
-    table.style.outline = '';
-    table.style.outlineOffset = '';
-    table.classList.remove('table2md-flash');
-    table.style.animation = '';
-    table.style.boxShadow = '';
-  }
+function getTableById(tableId) {
+  return window.table2MD_cachedTables[tableId] || document.querySelectorAll('table')[tableId];
 }
 
 function flashTable(tableId) {
-  const table = window.table2MD_cachedTables[tableId] || document.querySelectorAll('table')[tableId];
+  const table = getTableById(tableId);
   
   if (table) {
     table.classList.remove('table2md-flash');
@@ -167,7 +119,7 @@ function flashTable(tableId) {
 }
 
 function unflashTable(tableId) {
-  const table = window.table2MD_cachedTables[tableId] || document.querySelectorAll('table')[tableId];
+  const table = getTableById(tableId);
   
   if (table) {
     table.classList.remove('table2md-flash');
