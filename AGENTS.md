@@ -13,7 +13,30 @@ Table2MD is a Chrome Extension (Manifest V3) that extracts tables and their head
 
 ## Commands
 
-This project has no build system, linting, or testing configured. All JavaScript files are vanilla and run directly in the browser/extension context.
+**Install dependencies:**
+```bash
+bun install
+```
+
+**Run unit tests:**
+```bash
+bun test
+```
+
+**Run integration tests:**
+```bash
+bun run test:integration
+```
+
+**Run all tests:**
+```bash
+bun run test:all
+```
+
+**Run Playwright tests:**
+```bash
+bun run test:e2e
+```
 
 **Load extension for development:**
 1. Open Chrome/Edge and navigate to `chrome://extensions/`
@@ -30,7 +53,7 @@ This project has no build system, linting, or testing configured. All JavaScript
 2. Click the extension icon to open the popup
 3. Verify table extraction, selection, highlighting, and download functionality
 
-**No single test command available** - Manual testing required via browser extension interface.
+Manual testing is still useful for visual verification, but automated tests are available via the commands above.
 
 ## Code Style Guidelines
 
