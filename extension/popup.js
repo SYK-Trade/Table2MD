@@ -10,13 +10,15 @@ const CONFIG = {
 const STORAGE_KEYS = {
   PREFS: (domain) => `prefs_${domain}`,
   PREFS_ENABLED: (domain) => `prefsEnabled_${domain}`,
-  PREFS_PREFIX: 'prefs_'
+  PREFS_PREFIX: 'prefs_',
+  PATTERN_PREFS: 'patternPrefs'
 };
 
 let extractedTables = [];
 let pageTitle = '';
 let selectedTables = new Set();
 let currentDomain = '';
+let currentTabUrl = '';
 
 function extractDomain(url) {
   try {
@@ -85,16 +87,19 @@ async function getAllPreferences() {
 }
 
 async function clearAllPreferences() {
-  return new Promise((resolve) => {
-    chrome.storage.local.get(null, (result) => {
-      const keysToRemove = Object.keys(result).filter(key => key.startsWith(STORAGE_KEYS.PREFS_PREFIX));
-      if (keysToRemove.length > 0) {
-        chrome.storage.local.remove(keysToRemove, resolve);
-      } else {
-        resolve();
-      }
-    });
-  });
+  await Promise.all([
+    new Promise((resolve) => {
+      chrome.storage.local.get(null, (result) => {
+        const keysToRemove = Object.keys(result).filter(key => key.startsWith(STORAGE_KEYS.PREFS_PREFIX));
+        if (keysToRemove.length > 0) {
+          chrome.storage.local.remove(keysToRemove, resolve);
+        } else {
+          resolve();
+        }
+      });
+    }),
+    clearAllPatternPreferences()
+  ]);
 }
 
 async function savePrefsEnabled(domain, enabled) {
@@ -121,6 +126,172 @@ async function loadPrefsEnabled(domain) {
   });
 }
 
+// ===== URL Pattern Preference Functions =====
+
+// Parse URL into clickable segments
+function parseUrlIntoSegments(url) {
+  const urlObj = new URL(url);
+  const segments = [];
+
+  segments.push({ text: urlObj.protocol + '//', type: 'protocol' });
+
+  const hostParts = urlObj.hostname.split('.');
+  hostParts.forEach((part, i) => {
+    segments.push({
+      text: part + (i < hostParts.length - 1 ? '.' : '/'),
+      type: 'host'
+    });
+  });
+
+  const pathParts = urlObj.pathname.split('/').filter(p => p);
+  pathParts.forEach(part => {
+    segments.push({ text: part + '/', type: 'path' });
+  });
+
+  if (urlObj.search) {
+    segments.push({ text: urlObj.search, type: 'query' });
+  }
+
+  return segments;
+}
+
+// Build pattern string from segments with wildcards
+function buildPatternFromSegments(segments, wildcardIndices) {
+  return segments.map((seg, idx) =>
+    wildcardIndices.has(idx) ? '*' : seg.text
+  ).join('');
+}
+
+// Test if URL matches pattern
+function urlMatchesPattern(url, pattern) {
+  const regexPattern = pattern
+    .replace(/[.+?^${}()|[\]\\]/g, '\\$&')
+    .replace(/\*/g, '[^/]*');
+  return new RegExp(`^${regexPattern}$`).test(url);
+}
+
+// Load all pattern preferences
+async function loadAllPatternPreferences() {
+  return new Promise((resolve) => {
+    chrome.storage.local.get(STORAGE_KEYS.PATTERN_PREFS, (result) => {
+      resolve(result[STORAGE_KEYS.PATTERN_PREFS] || []);
+    });
+  });
+}
+
+// Save pattern preferences
+async function savePatternPreferences(pattern, domain, tableIds) {
+  const allPrefs = await loadAllPatternPreferences();
+  const existingIndex = allPrefs.findIndex(p => p.pattern === pattern);
+
+  const prefData = {
+    id: existingIndex >= 0 ? allPrefs[existingIndex].id : `pattern_${Date.now()}`,
+    pattern,
+    domain,
+    createdAt: existingIndex >= 0 ? allPrefs[existingIndex].createdAt : Date.now(),
+    tables: Array.from(tableIds)
+  };
+
+  if (existingIndex >= 0) {
+    allPrefs[existingIndex] = prefData;
+  } else {
+    allPrefs.push(prefData);
+  }
+
+  await chrome.storage.local.set({ [STORAGE_KEYS.PATTERN_PREFS]: allPrefs });
+}
+
+// Delete pattern preferences
+async function deletePatternPreferences(pattern) {
+  const allPrefs = await loadAllPatternPreferences();
+  const filtered = allPrefs.filter(p => p.pattern !== pattern);
+  await chrome.storage.local.set({ [STORAGE_KEYS.PATTERN_PREFS]: filtered });
+}
+
+// Match current URL against all patterns, return matching table IDs
+function getMatchingPatternTables(url, patternPrefs) {
+  const matchedIds = new Set();
+  for (const pref of patternPrefs) {
+    if (urlMatchesPattern(url, pref.pattern)) {
+      pref.tables.forEach(id => matchedIds.add(id));
+    }
+  }
+  return matchedIds;
+}
+
+// Clear all pattern preferences
+async function clearAllPatternPreferences() {
+  await chrome.storage.local.set({ [STORAGE_KEYS.PATTERN_PREFS]: [] });
+}
+
+// ===== Pattern Builder UI Functions =====
+
+let currentUrlSegments = [];
+let wildcardSegments = new Set();
+
+// Initialize pattern builder with current URL
+function setupPatternBuilder(currentUrl) {
+  currentUrlSegments = parseUrlIntoSegments(currentUrl);
+  wildcardSegments.clear();
+  renderUrlSegments();
+  updatePatternDisplay();
+}
+
+// Render clickable URL segments
+function renderUrlSegments() {
+  const container = document.getElementById('urlSegments');
+  container.innerHTML = '';
+
+  currentUrlSegments.forEach((segment, index) => {
+    const span = document.createElement('span');
+    span.className = 'url-segment';
+    span.textContent = segment.text;
+
+    if (wildcardSegments.has(index)) {
+      span.classList.add('wildcard');
+    }
+
+    span.addEventListener('click', () => {
+      if (wildcardSegments.has(index)) {
+        wildcardSegments.delete(index);
+      } else {
+        wildcardSegments.add(index);
+      }
+      renderUrlSegments();
+      updatePatternDisplay();
+    });
+
+    container.appendChild(span);
+  });
+}
+
+// Update pattern preview
+function updatePatternDisplay() {
+  const display = document.getElementById('patternDisplay');
+  const pattern = buildPatternFromSegments(currentUrlSegments, wildcardSegments);
+  display.textContent = pattern || currentUrlSegments.map(s => s.text).join('');
+}
+
+// Reset pattern to original URL
+function resetPattern() {
+  wildcardSegments.clear();
+  renderUrlSegments();
+  updatePatternDisplay();
+}
+
+// Save current pattern with selected tables
+async function saveCurrentPattern() {
+  const pattern = buildPatternFromSegments(currentUrlSegments, wildcardSegments);
+
+  if (wildcardSegments.size === 0) {
+    alert('Please select at least one segment to wildcard.');
+    return;
+  }
+
+  await savePatternPreferences(pattern, currentDomain, selectedTables);
+  alert(`Pattern saved: ${pattern}`);
+}
+
 function showPreferencesPanel() {
   const panel = document.getElementById('preferencesPanel');
   panel.classList.add('visible');
@@ -133,33 +304,65 @@ function hidePreferencesPanel() {
 }
 
 async function loadPreferencesList() {
-  const list = document.getElementById('preferencesList');
-  const prefs = await getAllPreferences();
-  const domains = Object.keys(prefs);
-  
+  const domainList = document.getElementById('domainPrefsList');
+  const patternList = document.getElementById('patternPrefsList');
+
+  const [domainPrefs, patternPrefs] = await Promise.all([
+    getAllPreferences(),
+    loadAllPatternPreferences()
+  ]);
+
+  // Render domain prefs
+  const domains = Object.keys(domainPrefs);
   if (domains.length === 0) {
-    list.innerHTML = '<p class="no-prefs">No saved preferences found.</p>';
-    return;
+    domainList.innerHTML = '<p class="no-prefs">No domain preferences found.</p>';
+  } else {
+    domainList.innerHTML = domains.map(domain => {
+      const count = domainPrefs[domain].length;
+      return `
+        <div class="preference-item">
+          <span class="domain-name">${domain}</span>
+          <span class="prefs-count">${count} table(s)</span>
+          <button class="clear-pref-btn" data-type="domain" data-domain="${domain}">Clear</button>
+        </div>
+      `;
+    }).join('');
   }
-  
-  list.innerHTML = domains.map(domain => {
-    const count = prefs[domain].length;
-    return `
-      <div class="preference-item">
-        <span class="domain-name">${domain}</span>
-        <span class="prefs-count">${count} table(s)</span>
-        <button class="clear-pref-btn" data-domain="${domain}">Clear</button>
+
+  // Render pattern prefs
+  if (patternPrefs.length === 0) {
+    patternList.innerHTML = '<p class="no-prefs">No pattern preferences found.</p>';
+  } else {
+    patternList.innerHTML = patternPrefs.map(pref => `
+      <div class="pattern-pref-item">
+        <div class="pattern-pref-pattern">${escapeHtml(pref.pattern)}</div>
+        <div class="pattern-pref-meta">
+          <span>${pref.domain}</span>
+          <span>${pref.tables.length} table(s)</span>
+        </div>
+        <button class="clear-pref-btn" data-type="pattern" data-pattern="${escapeHtml(pref.pattern)}">Delete</button>
       </div>
-    `;
-  }).join('');
-  
-  list.querySelectorAll('.clear-pref-btn').forEach(btn => {
+    `).join('');
+  }
+
+  // Setup clear buttons for both types
+  document.querySelectorAll('.clear-pref-btn').forEach(btn => {
     btn.addEventListener('click', async (e) => {
-      const domain = e.target.dataset.domain;
-      await clearPreferences(domain);
+      const type = e.target.dataset.type;
+      if (type === 'domain') {
+        await clearPreferences(e.target.dataset.domain);
+      } else {
+        await deletePatternPreferences(e.target.dataset.pattern);
+      }
       loadPreferencesList();
     });
   });
+}
+
+function escapeHtml(text) {
+  const div = document.createElement('div');
+  div.textContent = text;
+  return div.innerHTML;
 }
 
 function sendMessageToTab(tabId, message, timeout = CONFIG.SEND_MESSAGE_TIMEOUT) {
@@ -257,6 +460,7 @@ function downloadMarkdown() {
 async function loadTableData() {
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
   pageTitle = tab.title || 'tables';
+  currentTabUrl = tab.url;
   currentDomain = extractDomain(tab.url);
 
   if (!isValidTabUrl(tab.url)) {
@@ -290,14 +494,23 @@ async function loadTableData() {
 
 async function loadSavedPreferences(domain) {
   if (!domain) return { savedPreferences: null, prefsEnabled: true };
-  const [savedPreferences, prefsEnabled] = await Promise.all([
+  const [domainPrefs, prefsEnabled, patternPrefs] = await Promise.all([
     loadPreferences(domain),
-    loadPrefsEnabled(domain)
+    loadPrefsEnabled(domain),
+    loadAllPatternPreferences()
   ]);
-  return { savedPreferences, prefsEnabled };
+
+  // Merge domain + pattern preferences
+  const patternTables = getMatchingPatternTables(currentTabUrl, patternPrefs);
+  const mergedPreferences = new Set([
+    ...(domainPrefs || []),
+    ...patternTables
+  ]);
+
+  return { savedPreferences: mergedPreferences, prefsEnabled };
 }
 
-function createTablePreviewElement(table, tabId, savedPreferences, prefsToggle) {
+function createTablePreviewElement(table, tabId, savedPreferences) {
   const tableDiv = document.createElement('div');
   tableDiv.className = 'table-preview';
   tableDiv.dataset.tableId = table.id;
@@ -344,9 +557,6 @@ function createTablePreviewElement(table, tabId, savedPreferences, prefsToggle) 
     }
     updateSelectAllCheckbox();
     updateSelectionCounter();
-    if (currentDomain && prefsToggle.checked) {
-      savePreferences(currentDomain, selectedTables);
-    }
   });
 
   tableDiv.addEventListener('click', (e) => {
@@ -369,31 +579,29 @@ function createTablePreviewElement(table, tabId, savedPreferences, prefsToggle) 
   return { tableDiv, checkbox };
 }
 
-function setupPreferencesToggle(prefsToggle, prefsEnabled) {
-  prefsToggle.checked = prefsEnabled;
-  prefsToggle.addEventListener('change', async (e) => {
+function setupSaveDomainButton() {
+  const btn = document.getElementById('saveDomainBtn');
+  btn.addEventListener('click', async () => {
     if (currentDomain) {
-      await savePrefsEnabled(currentDomain, e.target.checked);
-      if (!e.target.checked) {
-        await clearPreferences(currentDomain);
-      } else {
-        savePreferences(currentDomain, selectedTables);
-      }
+      await savePrefsEnabled(currentDomain, true);
+      await savePreferences(currentDomain, selectedTables);
+      btn.textContent = 'Saved!';
+      setTimeout(() => {
+        btn.textContent = 'Save domain';
+      }, 1500);
     }
   });
 }
 
 function renderTableList(tables, tabId, savedPreferences) {
   const previewDiv = document.getElementById('preview');
-  const prefsToggle = document.getElementById('prefsToggle');
   previewDiv.innerHTML = '';
 
   tables.forEach((table) => {
     const { tableDiv, checkbox } = createTablePreviewElement(
       table,
       tabId,
-      savedPreferences,
-      prefsToggle
+      savedPreferences
     );
     previewDiv.appendChild(tableDiv);
 
@@ -409,7 +617,7 @@ async function extractTables() {
   const previewDiv = document.getElementById('preview');
   const tableList = document.getElementById('tableList');
   const selectAllCheckbox = document.getElementById('selectAllCheckbox');
-  const prefsToggleContainer = document.getElementById('prefsToggleContainer');
+  const prefsButtons = document.querySelector('.prefs-buttons');
 
   statusDiv.textContent = 'Extracting tables...';
   statusDiv.className = 'status loading';
@@ -417,7 +625,7 @@ async function extractTables() {
   downloadBtn.disabled = true;
   selectedTables.clear();
   tableList.classList.remove('visible');
-  prefsToggleContainer.classList.remove('visible');
+  if (prefsButtons) prefsButtons.classList.remove('visible');
 
   try {
     const { tab, tables } = await loadTableData();
@@ -429,11 +637,10 @@ async function extractTables() {
       return;
     }
 
-    const { savedPreferences, prefsEnabled } = await loadSavedPreferences(currentDomain);
+    const { savedPreferences } = await loadSavedPreferences(currentDomain);
 
-    prefsToggleContainer.classList.add('visible');
-    const prefsToggle = document.getElementById('prefsToggle');
-    setupPreferencesToggle(prefsToggle, prefsEnabled);
+    prefsButtons.classList.add('visible');
+    setupSaveDomainButton();
 
     statusDiv.textContent = '';
     statusDiv.className = 'status success';
@@ -444,6 +651,23 @@ async function extractTables() {
 
     selectAllCheckbox.checked = selectedTables.size === extractedTables.length;
     updateSelectionCounter();
+
+    // Initialize pattern builder
+    const patternBuilderContainer = document.getElementById('patternBuilderContainer');
+    patternBuilderContainer.classList.add('visible');
+    setupPatternBuilder(currentTabUrl);
+
+    // Setup pattern builder event listeners
+    document.getElementById('togglePatternBuilder').addEventListener('click', () => {
+      const content = document.getElementById('patternBuilderContent');
+      const btn = document.getElementById('togglePatternBuilder');
+      content.classList.toggle('visible');
+      btn.classList.toggle('expanded');
+    });
+
+    document.getElementById('resetPatternBtn').addEventListener('click', resetPattern);
+
+    document.getElementById('savePatternBtn').addEventListener('click', saveCurrentPattern);
 
   } catch (error) {
     statusDiv.textContent = 'Error: Please refresh the page and try again.';
@@ -492,10 +716,6 @@ document.addEventListener('DOMContentLoaded', async () => {
     });
     
     updateSelectionCounter();
-    
-    if (currentDomain && document.getElementById('prefsToggle').checked) {
-      savePreferences(currentDomain, selectedTables);
-    }
   });
   
   document.getElementById('managePrefsBtn').addEventListener('click', showPreferencesPanel);
@@ -514,7 +734,22 @@ document.addEventListener('DOMContentLoaded', async () => {
       loadPreferencesList();
     }
   });
-  
+
+  // Tab switching for preferences panel
+  document.getElementById('domainPrefsTab').addEventListener('click', () => {
+    document.getElementById('domainPrefsTab').classList.add('active');
+    document.getElementById('patternPrefsTab').classList.remove('active');
+    document.getElementById('domainPrefsList').style.display = 'block';
+    document.getElementById('patternPrefsList').style.display = 'none';
+  });
+
+  document.getElementById('patternPrefsTab').addEventListener('click', () => {
+    document.getElementById('patternPrefsTab').classList.add('active');
+    document.getElementById('domainPrefsTab').classList.remove('active');
+    document.getElementById('patternPrefsList').style.display = 'block';
+    document.getElementById('domainPrefsList').style.display = 'none';
+  });
+
   window.addEventListener('unload', async () => {
     try {
       const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });

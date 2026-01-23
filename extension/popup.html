@@ -27,12 +27,36 @@
         <div id="preview" class="preview-list"></div>
       </div>
 
-      <div id="prefsToggleContainer" class="prefs-toggle">
-        <label class="toggle-label">
-          <input type="checkbox" id="prefsToggle">
-          <span class="toggle-slider"></span>
-          <span>Save preferences</span>
-        </label>
+      <div class="prefs-buttons">
+        <button id="saveDomainBtn" class="secondary-btn-full">Save domain</button>
+      </div>
+
+      <div id="patternBuilderContainer" class="pattern-builder-container">
+        <div class="pattern-builder-header">
+          <span>URL Pattern Builder</span>
+          <button id="togglePatternBuilder" class="toggle-btn">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
+              <path d="M7 10l5 5 5-5z"/>
+            </svg>
+          </button>
+        </div>
+
+        <div id="patternBuilderContent" class="pattern-builder-content">
+          <div class="current-url">
+            <span class="url-label">Click segments to convert to wildcard (*)</span>
+            <div id="urlSegments" class="url-segments"></div>
+          </div>
+
+          <div class="pattern-preview">
+            <span class="url-label">Pattern preview:</span>
+            <code id="patternDisplay"></code>
+          </div>
+
+          <div class="pattern-actions">
+            <button id="resetPatternBtn" class="secondary-btn">Reset</button>
+            <button id="savePatternBtn" class="primary-btn-small">Save Pattern</button>
+          </div>
+        </div>
       </div>
 
       <div class="preferences-section">
@@ -57,7 +81,15 @@
           <h3>Saved Preferences</h3>
           <button id="closePrefsBtn" class="close-btn">&times;</button>
         </div>
-        <div id="preferencesList" class="preferences-list"></div>
+
+        <div class="preferences-tabs">
+          <button id="domainPrefsTab" class="tab-btn active">By Domain</button>
+          <button id="patternPrefsTab" class="tab-btn">By Pattern</button>
+        </div>
+
+        <div id="domainPrefsList" class="preferences-list"></div>
+        <div id="patternPrefsList" class="preferences-list" style="display: none;"></div>
+
         <button id="clearAllPrefsBtn" class="clear-btn">Clear All</button>
       </div>
     </div>

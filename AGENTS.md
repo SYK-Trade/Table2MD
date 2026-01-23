@@ -42,7 +42,7 @@ bun run test:e2e
 1. Open Chrome/Edge and navigate to `chrome://extensions/`
 2. Enable "Developer mode" (toggle in top-right)
 3. Click "Load unpacked"
-4. Select the project directory
+4. Select the `extension/` directory
 
 **Reload extension after changes:**
 - Click the refresh button on the extension card in `chrome://extensions/`
@@ -138,12 +138,12 @@ Manual testing is still useful for visual verification, but automated tests are 
 - `host_permissions: ["<all_urls>"]` - work on any webpage
 
 **Files:**
-- `manifest.json` - extension configuration
-- `background.js` - service worker (minimal logging)
-- `content.js` - injected into webpages, handles table extraction and highlighting
-- `popup.js` - popup UI logic, handles user interactions and preferences
-- `popup.html` - popup interface
-- `styles.css` - all styles for popup
+- `extension/manifest.json` - extension configuration
+- `extension/background.js` - service worker (minimal logging)
+- `extension/content.js` - injected into webpages, handles table extraction and highlighting
+- `extension/popup.js` - popup UI logic, handles user interactions and preferences
+- `extension/popup.html` - popup interface
+- `extension/styles.css` - all styles for popup
 
 **Storage Format:**
 - Key format: `prefs_${domain}` for table selections
@@ -164,11 +164,11 @@ Since no automated testing is configured, test manually:
 
 ## Common Patterns
 
-**Debouncing** (content.js:97-105): Use 500ms delay for highlight operations
-**Domain Extraction** (popup.js:6-13): Parse URL to get hostname
-**Markdown Formatting** (popup.js:191-213): Use pipe `|` for table syntax
-**File Download** (popup.js:215-234): Create Blob, create anchor, trigger click, cleanup
-**Content Script Injection** (popup.js:167-189): Ping first, inject if needed, retry on failure
+**Debouncing** (extension/content.js:97-105): Use 500ms delay for highlight operations
+**Domain Extraction** (extension/popup.js:6-13): Parse URL to get hostname
+**Markdown Formatting** (extension/popup.js:191-213): Use pipe `|` for table syntax
+**File Download** (extension/popup.js:215-234): Create Blob, create anchor, trigger click, cleanup
+**Content Script Injection** (extension/popup.js:167-189): Ping first, inject if needed, retry on failure
 
 ## Important Notes
 

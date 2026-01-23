@@ -1,6 +1,6 @@
 <div align="center">
   <a href="#">
-    <img src="logo.svg" alt="Table2MD Logo" width="80" height="80" style="vertical-align: middle; margin-right: 16px;">
+    <img src="extension/logo.svg" alt="Table2MD Logo" width="80" height="80" style="vertical-align: middle; margin-right: 16px;">
   </a>
 
 
@@ -27,7 +27,7 @@
 2. Open Google Chrome or any Chromium-based browser (Edge, Brave, etc.)
 3. Navigate to `chrome://extensions/`
 4. Enable **Developer mode** using the toggle in the top-right corner
-5. Click **Load unpacked** and select the directory containing the extension files
+5. Click **Load unpacked** and select the `extension/` directory
 
 
 ## Usage

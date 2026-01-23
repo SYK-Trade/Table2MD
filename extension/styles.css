@@ -205,63 +205,31 @@ body {
   color: #888;
 }
 
-.prefs-toggle {
+.prefs-buttons {
   display: none;
-  padding: 12px;
-  background: #fff;
-  border: 1px solid #e5e5e5;
-  border-radius: 8px;
   margin-bottom: 12px;
 }
 
-.prefs-toggle.visible {
+.prefs-buttons.visible {
   display: block;
 }
 
-.toggle-label {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  cursor: pointer;
+.secondary-btn-full {
+  width: 100%;
+  padding: 12px;
   font-size: 13px;
-  user-select: none;
-  position: relative;
-}
-
-.toggle-label input {
-  position: absolute;
-  opacity: 0;
+  font-weight: 500;
+  color: #333;
+  background: #f0f0f0;
+  border: 1px solid #ddd;
+  border-radius: 8px;
   cursor: pointer;
+  transition: all 0.2s ease;
 }
 
-.toggle-slider {
-  width: 36px;
-  height: 20px;
-  background: #ddd;
-  border-radius: 10px;
-  position: relative;
-  transition: background 0.2s ease;
-  pointer-events: none;
-}
-
-.toggle-slider::after {
-  content: '';
-  position: absolute;
-  left: 2px;
-  top: 2px;
-  width: 16px;
-  height: 16px;
-  background: #fff;
-  border-radius: 50%;
-  transition: transform 0.2s ease;
-}
-
-.toggle-label input:checked + .toggle-slider {
-  background: #333;
-}
-
-.toggle-label input:checked + .toggle-slider::after {
-  transform: translateX(16px);
+.secondary-btn-full:hover {
+  background: #e0e0e0;
+  border-color: #ccc;
 }
 
 .preferences-section {
@@ -492,4 +460,187 @@ body {
 .preview-list::-webkit-scrollbar-thumb:hover,
 .preferences-list::-webkit-scrollbar-thumb:hover {
   background: #ccc;
+}
+
+/* Pattern Builder Styles */
+.pattern-builder-container {
+  display: none;
+  margin-bottom: 12px;
+  background: #fff;
+  border: 1px solid #e5e5e5;
+  border-radius: 8px;
+  overflow: hidden;
+}
+
+.pattern-builder-container.visible {
+  display: block;
+}
+
+.pattern-builder-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px;
+  cursor: pointer;
+  user-select: none;
+}
+
+.pattern-builder-header span {
+  font-size: 13px;
+  font-weight: 500;
+  color: #333;
+}
+
+.pattern-builder-header .toggle-btn {
+  background: none;
+  border: none;
+  padding: 4px;
+  cursor: pointer;
+  color: #666;
+  transition: transform 0.2s ease;
+}
+
+.pattern-builder-header .toggle-btn.expanded {
+  transform: rotate(180deg);
+}
+
+.pattern-builder-content {
+  display: none;
+  padding: 12px;
+  border-top: 1px solid #e5e5e5;
+}
+
+.pattern-builder-content.visible {
+  display: block;
+}
+
+.current-url, .pattern-preview {
+  margin-bottom: 12px;
+}
+
+.url-label {
+  display: block;
+  font-size: 11px;
+  color: #888;
+  margin-bottom: 6px;
+}
+
+.url-segments {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.url-segment {
+  padding: 4px 8px;
+  background: #f0f0f0;
+  border-radius: 4px;
+  cursor: pointer;
+  font-size: 11px;
+  font-family: monospace;
+  transition: all 0.2s ease;
+  user-select: none;
+}
+
+.url-segment:hover {
+  background: #e0e0e0;
+}
+
+.url-segment.wildcard {
+  background: #fff3cd;
+  color: #856404;
+  font-weight: 600;
+}
+
+#patternDisplay {
+  display: block;
+  padding: 8px;
+  background: #fafafa;
+  border-radius: 4px;
+  font-size: 11px;
+  font-family: monospace;
+  color: #333;
+  word-break: break-all;
+}
+
+.pattern-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.secondary-btn, .primary-btn-small {
+  flex: 1;
+  padding: 8px 12px;
+  font-size: 12px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.secondary-btn {
+  background: #f0f0f0;
+  border: 1px solid #ddd;
+  color: #666;
+}
+
+.secondary-btn:hover {
+  background: #e0e0e0;
+}
+
+.primary-btn-small {
+  background: #1a1a1a;
+  border: none;
+  color: #fff;
+}
+
+.primary-btn-small:hover {
+  background: #333;
+}
+
+/* Preferences Tabs */
+.preferences-tabs {
+  display: flex;
+  border-bottom: 1px solid #eee;
+}
+
+.tab-btn {
+  flex: 1;
+  padding: 12px;
+  background: none;
+  border: none;
+  font-size: 13px;
+  font-weight: 500;
+  color: #888;
+  cursor: pointer;
+  border-bottom: 2px solid transparent;
+}
+
+.tab-btn.active {
+  color: #333;
+  border-bottom-color: #333;
+}
+
+.tab-btn:hover {
+  color: #333;
+}
+
+.pattern-pref-item {
+  padding: 10px;
+  background: #fafafa;
+  border-radius: 8px;
+  margin-bottom: 6px;
+}
+
+.pattern-pref-pattern {
+  font-size: 11px;
+  font-family: monospace;
+  word-break: break-all;
+  margin-bottom: 4px;
+  color: #333;
+}
+
+.pattern-pref-meta {
+  display: flex;
+  justify-content: space-between;
+  font-size: 11px;
+  color: #666;
 }

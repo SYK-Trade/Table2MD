@@ -47,5 +47,5 @@ Create a chrome extension that extracts tables and their respective headings fro
 - Move all global variables (headingCache, cachedTables, highlightDebounceTimeout) to window properties with Table2MD namespace prefix to prevent conflicts with other scripts.
 - This ensures better isolation and prevents potential issues when multiple content scripts are injected on the same page.
 3. Project Rebranding:
-- Rename project from "DOM2MD" to "Table2MD" across all files (manifest.json, AGENTS.md, README.md, popup.html, background.js).
+- Rename project from "DOM2MD" to "Table2MD" across all files (extension/manifest.json, AGENTS.md, README.md, extension/popup.html, extension/background.js).
 - Update project documentation to reflect the new branding.
