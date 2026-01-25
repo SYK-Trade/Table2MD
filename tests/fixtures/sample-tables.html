@@ -1,0 +1,334 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Sample Tables for Testing</title>
+  <style>
+    body {
+      font-family: Arial, sans-serif;
+      max-width: 1200px;
+      margin: 0 auto;
+      padding: 20px;
+    }
+    h1, h2, h3 {
+      margin-top: 40px;
+    }
+    table {
+      border-collapse: collapse;
+      width: 100%;
+      margin: 20px 0;
+    }
+    th, td {
+      border: 1px solid #ddd;
+      padding: 12px;
+      text-align: left;
+    }
+    th {
+      background-color: #4CAF50;
+      color: white;
+    }
+    tr:nth-child(even) {
+      background-color: #f2f2f2;
+    }
+    .nested-section {
+      margin-left: 20px;
+    }
+    .special-chars {
+      background-color: #fff3cd;
+    }
+  </style>
+</head>
+<body>
+  <h1>Sample Tables for Table2MD Testing</h1>
+
+  <!-- Simple table -->
+  <h2>User Data</h2>
+  <table id="users-table">
+    <thead>
+      <tr>
+        <th>ID</th>
+        <th>Name</th>
+        <th>Email</th>
+        <th>Role</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td>1</td>
+        <td>Alice Johnson</td>
+        <td>alice@example.com</td>
+        <td>Admin</td>
+      </tr>
+      <tr>
+        <td>2</td>
+        <td>Bob Smith</td>
+        <td>bob@example.com</td>
+        <td>User</td>
+      </tr>
+      <tr>
+        <td>3</td>
+        <td>Charlie Brown</td>
+        <td>charlie@example.com</td>
+        <td>User</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <!-- Product table -->
+  <h2>Product Catalog</h2>
+  <table id="products-table">
+    <tr>
+      <th>Product ID</th>
+      <th>Product Name</th>
+      <th>Price</th>
+      <th>Stock</th>
+      <th>Category</th>
+    </tr>
+    <tr>
+      <td>P001</td>
+      <td>Laptop</td>
+      <td>$999.99</td>
+      <td>45</td>
+      <td>Electronics</td>
+    </tr>
+    <tr>
+      <td>P002</td>
+      <td>Desk Chair</td>
+      <td>$199.99</td>
+      <td>120</td>
+      <td>Furniture</td>
+    </tr>
+    <tr>
+      <td>P003</td>
+      <td>Coffee Maker</td>
+      <td>$79.99</td>
+      <td>0</td>
+      <td>Appliances</td>
+    </tr>
+  </table>
+
+  <!-- Nested section with table -->
+  <section class="nested-section">
+    <h3>Nested Section - Sales Data</h3>
+    <table id="sales-table">
+      <tr>
+        <th>Quarter</th>
+        <th>Revenue</th>
+        <th>Growth</th>
+      </tr>
+      <tr>
+        <td>Q1 2024</td>
+        <td>$1,250,000</td>
+        <td>+12%</td>
+      </tr>
+      <tr>
+        <td>Q2 2024</td>
+        <td>$1,450,000</td>
+        <td>+16%</td>
+      </tr>
+    </table>
+  </section>
+
+  <!-- Table with special characters -->
+  <h2>Table with Special Characters</h2>
+  <table class="special-chars" id="special-table">
+    <tr>
+      <th>Symbol</th>
+      <th>Description</th>
+      <th>Example</th>
+    </tr>
+    <tr>
+      <td>&lt;tag&gt;</td>
+      <td>HTML tag</td>
+      <td>&lt;div&gt;content&lt;/div&gt;</td>
+    </tr>
+    <tr>
+      <td>"quote"</td>
+      <td>Double quotes</td>
+      <td>She said "hello"</td>
+    </tr>
+    <tr>
+      <td>'apos'</td>
+      <td>Single quote</td>
+      <td>It's great</td>
+    </tr>
+    <tr>
+      <td>&amp;</td>
+      <td>Ampersand</td>
+      <td>A&amp;B</td>
+    </tr>
+  </table>
+
+  <!-- Table with mixed headers (th and td) -->
+  <h2>Mixed Header Table</h2>
+  <table id="mixed-header-table">
+    <tr>
+      <th>Category</th>
+      <th>Item</th>
+      <th>Value</th>
+    </tr>
+    <tr>
+      <td rowspan="2">Fruits</td>
+      <td>Apple</td>
+      <td>$1.50</td>
+    </tr>
+    <tr>
+      <td>Banana</td>
+      <td>$0.75</td>
+    </tr>
+    <tr>
+      <td rowspan="2">Vegetables</td>
+      <td>Carrot</td>
+      <td>$0.50</td>
+    </tr>
+    <tr>
+      <td>Broccoli</td>
+      <td>$1.25</td>
+    </tr>
+  </table>
+
+  <!-- Wide table with many columns -->
+  <h2>Employee Records (Wide Table)</h2>
+  <table id="employee-table">
+    <tr>
+      <th>Emp ID</th>
+      <th>First Name</th>
+      <th>Last Name</th>
+      <th>Email</th>
+      <th>Department</th>
+      <th>Position</th>
+      <th>Start Date</th>
+      <th>Salary</th>
+    </tr>
+    <tr>
+      <td>1001</td>
+      <td>John</td>
+      <td>Doe</td>
+      <td>john.doe@company.com</td>
+      <td>Engineering</td>
+      <td>Senior Developer</td>
+      <td>2020-01-15</td>
+      <td>$95,000</td>
+    </tr>
+    <tr>
+      <td>1002</td>
+      <td>Jane</td>
+      <td>Smith</td>
+      <td>jane.smith@company.com</td>
+      <td>Marketing</td>
+      <td>Marketing Manager</td>
+      <td>2019-06-01</td>
+      <td>$85,000</td>
+    </tr>
+  </table>
+
+  <!-- Small table with single cell per row -->
+  <h2>Simple List</h2>
+  <table id="list-table">
+    <tr>
+      <th>Items</th>
+    </tr>
+    <tr>
+      <td>First item</td>
+    </tr>
+    <tr>
+      <td>Second item</td>
+    </tr>
+    <tr>
+      <td>Third item</td>
+    </tr>
+  </table>
+
+  <!-- Table with empty cells -->
+  <h2>Table with Empty Cells</h2>
+  <table id="empty-cells-table">
+    <tr>
+      <th>Column A</th>
+      <th>Column B</th>
+      <th>Column C</th>
+    </tr>
+    <tr>
+      <td>Value 1</td>
+      <td></td>
+      <td>Value 3</td>
+    </tr>
+    <tr>
+      <td></td>
+      <td>Value 2</td>
+      <td></td>
+    </tr>
+    <tr>
+      <td>Value 4</td>
+      <td>Value 5</td>
+      <td>Value 6</td>
+    </tr>
+  </table>
+
+  <!-- Table with colspan -->
+  <h2>Table with Colspan</h2>
+  <table id="colspan-table">
+    <tr>
+      <th colspan="3">Department Summary</th>
+    </tr>
+    <tr>
+      <td>Department</td>
+      <td>Head Count</td>
+      <td>Budget</td>
+    </tr>
+    <tr>
+      <td>Engineering</td>
+      <td>25</td>
+      <td>$2.5M</td>
+    </tr>
+    <tr>
+      <td>Sales</td>
+      <td>15</td>
+      <td>$1.0M</td>
+    </tr>
+  </table>
+
+  <!-- Untitled table (no preceding heading) -->
+  <table id="no-heading-table">
+    <tr>
+      <th>X</th>
+      <th>Y</th>
+    </tr>
+    <tr>
+      <td>1</td>
+      <td>2</td>
+    </tr>
+    <tr>
+      <td>3</td>
+      <td>4</td>
+    </tr>
+  </table>
+
+  <h2>Final Section - More Tables</h2>
+
+  <!-- Another regular table -->
+  <table id="final-table">
+    <tr>
+      <th>Status</th>
+      <th>Count</th>
+      <th>Percentage</th>
+    </tr>
+    <tr>
+      <td>Active</td>
+      <td>1,234</td>
+      <td>65%</td>
+    </tr>
+    <tr>
+      <td>Inactive</td>
+      <td>567</td>
+      <td>30%</td>
+    </tr>
+    <tr>
+      <td>Pending</td>
+      <td>98</td>
+      <td>5%</td>
+    </tr>
+  </table>
+
+</body>
+</html>

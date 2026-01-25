@@ -20,7 +20,86 @@ let selectedTables = new Set();
 let currentDomain = '';
 let currentTabUrl = '';
 
+// Toast notification system
+function showNotification(message, type = 'info', duration = 3000) {
+  const container = document.getElementById('toastContainer');
+  if (!container) return;
+
+  const toast = document.createElement('div');
+  toast.className = `toast toast-${type}`;
+
+  const icons = {
+    info: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm1 15h-2v-6h2v6zm0-8h-2V7h2v2z"/></svg>',
+    success: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm-2 15l-5-5 1.41-1.41L10 14.17l7.59-7.59L19 8l-9 9z"/></svg>',
+    warning: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm1 15h-2v-2h2v2zm0-4h-2V7h2v6z"/></svg>',
+    error: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm1 15h-2v-2h2v2zm0-4h-2V7h2v6z"/></svg>'
+  };
+
+  toast.innerHTML = `
+    <div class="toast-icon">${icons[type] || icons.info}</div>
+    <div class="toast-message">${escapeHtml(message)}</div>
+    <button class="toast-remove">&times;</button>
+  `;
+
+  const removeBtn = toast.querySelector('.toast-remove');
+  removeBtn.addEventListener('click', () => {
+    toast.remove();
+  });
+
+  container.appendChild(toast);
+
+  setTimeout(() => {
+    if (toast.parentElement) {
+      toast.remove();
+    }
+  }, duration);
+}
+
+// Custom confirm dialog (non-blocking)
+function showConfirmDialog(message) {
+  return new Promise((resolve) => {
+    const dialog = document.getElementById('confirmDialog');
+    const messageEl = document.getElementById('confirmMessage');
+    const okBtn = document.getElementById('confirmOk');
+    const cancelBtn = document.getElementById('confirmCancel');
+
+    messageEl.textContent = message;
+    dialog.classList.add('visible');
+
+    const cleanup = () => {
+      dialog.classList.remove('visible');
+      okBtn.removeEventListener('click', onOk);
+      cancelBtn.removeEventListener('click', onCancel);
+      dialog.removeEventListener('click', onBackdrop);
+    };
+
+    const onOk = () => {
+      cleanup();
+      resolve(true);
+    };
+
+    const onCancel = () => {
+      cleanup();
+      resolve(false);
+    };
+
+    const onBackdrop = (e) => {
+      if (e.target === dialog) {
+        onCancel();
+      }
+    };
+
+    okBtn.addEventListener('click', onOk);
+    cancelBtn.addEventListener('click', onCancel);
+    dialog.addEventListener('click', onBackdrop);
+  });
+}
+
 function extractDomain(url) {
+  if (!url || !/^https?:\/\//i.test(url)) {
+    return '';
+  }
+
   try {
     const urlObj = new URL(url);
     return urlObj.hostname;
@@ -135,13 +214,18 @@ function parseUrlIntoSegments(url) {
 
   segments.push({ text: urlObj.protocol + '//', type: 'protocol' });
 
-  const hostParts = urlObj.hostname.split('.');
-  hostParts.forEach((part, i) => {
-    segments.push({
-      text: part + (i < hostParts.length - 1 ? '.' : '/'),
-      type: 'host'
+  const hostParts = urlObj.hostname.split('.').filter(Boolean);
+  if (hostParts.length <= 1) {
+    segments.push({ text: `${urlObj.hostname}/`, type: 'host' });
+  } else if (hostParts.length === 2) {
+    segments.push({ text: `${urlObj.hostname}/`, type: 'host' });
+  } else {
+    const mainDomain = hostParts.slice(-2).join('.');
+    hostParts.slice(0, -2).forEach(part => {
+      segments.push({ text: `${part}.`, type: 'host' });
     });
-  });
+    segments.push({ text: `${mainDomain}/`, type: 'host' });
+  }
 
   const pathParts = urlObj.pathname.split('/').filter(p => p);
   pathParts.forEach(part => {
@@ -152,22 +236,165 @@ function parseUrlIntoSegments(url) {
     segments.push({ text: urlObj.search, type: 'query' });
   }
 
+  if (urlObj.hash) {
+    segments.push({ text: urlObj.hash, type: 'query' });
+  }
+
   return segments;
 }
 
 // Build pattern string from segments with wildcards
 function buildPatternFromSegments(segments, wildcardIndices) {
-  return segments.map((seg, idx) =>
-    wildcardIndices.has(idx) ? '*' : seg.text
-  ).join('');
+  if (segments.length === 0) return '';
+
+  const allWildcards = segments.every((_, idx) => wildcardIndices.has(idx));
+  if (allWildcards) return '*';
+
+  return segments.map((seg, idx) => {
+    if (!wildcardIndices.has(idx)) {
+      return seg.text;
+    }
+
+    const isLast = idx === segments.length - 1;
+
+    if (seg.type === 'protocol') {
+      return isLast ? '*' : '*/';
+    }
+
+    if (seg.text.endsWith('/') && !isLast) {
+      return '*/';
+    }
+
+    if (seg.text.endsWith('.') && !isLast) {
+      return '*.';
+    }
+
+    return '*';
+  }).join('');
 }
 
 // Test if URL matches pattern
 function urlMatchesPattern(url, pattern) {
-  const regexPattern = pattern
-    .replace(/[.+?^${}()|[\]\\]/g, '\\$&')
-    .replace(/\*/g, '[^/]*');
-  return new RegExp(`^${regexPattern}$`).test(url);
+  if (!pattern) return false;
+
+  let urlObj;
+  try {
+    urlObj = new URL(url);
+  } catch (e) {
+    return false;
+  }
+
+  const protocolRegex = /^([^:/?#]+):\/\//;
+  const patternProtocolMatch = pattern.match(protocolRegex);
+  const urlProtocolMatch = url.match(protocolRegex);
+
+  const patternProtocol = (patternProtocolMatch && patternProtocolMatch[1]) || null;
+  const urlProtocol = (urlProtocolMatch && urlProtocolMatch[1]) || null;
+  const patternRest = patternProtocolMatch ? pattern.slice(patternProtocolMatch[0].length) : pattern;
+  const urlRestRaw = urlProtocolMatch ? url.slice(urlProtocolMatch[0].length) : url;
+
+  if (patternProtocol) {
+    if (!urlProtocol) return false;
+    const normalizedPatternProtocol = patternProtocol.toLowerCase();
+    const normalizedUrlProtocol = urlProtocol.toLowerCase();
+
+    if (normalizedPatternProtocol !== '*') {
+      if (normalizedPatternProtocol === 'http' || normalizedPatternProtocol === 'https') {
+        if (normalizedUrlProtocol !== 'http' && normalizedUrlProtocol !== 'https') {
+          return false;
+        }
+      } else if (normalizedPatternProtocol !== normalizedUrlProtocol) {
+        return false;
+      }
+    }
+  }
+
+  const hostOnlyPattern = !/[/?#]/.test(patternRest);
+
+  const greedyTrailingWildcard = patternRest.endsWith('/*');
+
+  const isIpHost = /^(?:\d{1,3}\.){3}\d{1,3}$/.test(urlObj.hostname);
+  if (greedyTrailingWildcard && isIpHost && urlObj.pathname === '/' && !urlObj.search && !urlObj.hash) {
+    return false;
+  }
+
+  const patternToRegex = (value) => {
+    let regex = '';
+    let inQuery = false;
+    let inFragment = false;
+    let inHost = true;
+
+    for (let i = 0; i < value.length; i += 1) {
+      const char = value[i];
+      const nextChar = value[i + 1];
+
+      if (char === '/') {
+        inHost = false;
+        regex += '/';
+        continue;
+      }
+
+      if (char === '?') {
+        inQuery = true;
+        inHost = false;
+        regex += '\\?';
+        continue;
+      }
+
+      if (char === '#') {
+        inFragment = true;
+        inHost = false;
+        regex += '#';
+        continue;
+      }
+
+      if (char === '*' && nextChar === '*') {
+        regex += '.*';
+        i += 1;
+        continue;
+      }
+
+      if (char === '*') {
+        const isLast = i === value.length - 1;
+
+        if (inHost && nextChar === '.') {
+          regex += '(?:[^/]*\\.)?';
+          i += 1;
+          continue;
+        }
+
+        if (inQuery && !inFragment) {
+          regex += '[^&]*';
+        } else if (isLast && greedyTrailingWildcard) {
+          regex += '.*';
+        } else if (inHost) {
+          regex += '[^/]*';
+        } else {
+          regex += '[^/]+';
+        }
+        continue;
+      }
+
+      if (/[.+^${}()|[\]\\]/.test(char)) {
+        regex += `\\${char}`;
+      } else {
+        regex += char;
+      }
+    }
+
+    return new RegExp(`^${regex}$`);
+  };
+
+  const regex = patternToRegex(patternRest);
+
+  if (hostOnlyPattern) {
+    return regex.test(urlObj.host);
+  }
+
+  const normalizedRest = `${urlObj.host}${urlObj.pathname}${urlObj.search}${urlObj.hash}`;
+  if (regex.test(urlRestRaw)) return true;
+  if (urlRestRaw !== normalizedRest && regex.test(normalizedRest)) return true;
+  return false;
 }
 
 // Load all pattern preferences
@@ -284,12 +511,12 @@ async function saveCurrentPattern() {
   const pattern = buildPatternFromSegments(currentUrlSegments, wildcardSegments);
 
   if (wildcardSegments.size === 0) {
-    alert('Please select at least one segment to wildcard.');
+    showNotification('Please select at least one segment to wildcard.', 'warning');
     return;
   }
 
   await savePatternPreferences(pattern, currentDomain, selectedTables);
-  alert(`Pattern saved: ${pattern}`);
+  showNotification(`Pattern saved: ${pattern}`, 'success');
 }
 
 function showPreferencesPanel() {
@@ -360,9 +587,12 @@ async function loadPreferencesList() {
 }
 
 function escapeHtml(text) {
-  const div = document.createElement('div');
-  div.textContent = text;
-  return div.innerHTML;
+  return text
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#039;');
 }
 
 function sendMessageToTab(tabId, message, timeout = CONFIG.SEND_MESSAGE_TIMEOUT) {
@@ -423,12 +653,13 @@ function formatToMarkdown(tables) {
     markdown += `## ${table.heading}\n\n`;
     
     if (table.data.length > 0) {
-      const headerRow = table.data[0];
+      const headerRow = table.data[0].map(cell => String(cell).trim());
       markdown += `| ${headerRow.join(' | ')} |\n`;
       markdown += `| ${headerRow.map(() => '---').join(' | ')} |\n`;
       
       for (let i = 1; i < table.data.length; i++) {
-        markdown += `| ${table.data[i].join(' | ')} |\n`;
+        const row = table.data[i].map(cell => String(cell).trim());
+        markdown += `| ${row.join(' | ')} |\n`;
       }
     }
   });
@@ -729,9 +960,11 @@ document.addEventListener('DOMContentLoaded', async () => {
   });
   
   document.getElementById('clearAllPrefsBtn').addEventListener('click', async () => {
-    if (confirm('Clear all saved preferences?')) {
+    const confirmed = await showConfirmDialog('Clear all saved preferences?');
+    if (confirmed) {
       await clearAllPreferences();
       loadPreferencesList();
+      showNotification('All preferences cleared', 'success');
     }
   });
 
