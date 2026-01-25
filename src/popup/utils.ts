@@ -1,0 +1,398 @@
+/**
+ * Pure utility functions for the Table2MD browser extension.
+ * These functions have no side effects and are easily testable.
+ */
+
+import { domainToUnicode } from 'url';
+
+/**
+ * Extracts the domain (hostname) from a URL string.
+ * @param url - The URL to extract the domain from
+ * @returns The hostname, or empty string if the URL is invalid
+ */
+export function extractDomain(url: string): string {
+  if (!url || !/^https?:\/\//i.test(url)) {
+    return '';
+  }
+
+  try {
+    const urlObj = new URL(url);
+    const hostname = urlObj.hostname;
+    return domainToUnicode(hostname) || hostname;
+  } catch {
+    return '';
+  }
+}
+
+/**
+ * Validates if a URL can be used for table extraction.
+ * Browser internal pages like chrome://, edge://, about: are not valid.
+ * @param url - The URL to validate
+ * @returns true if the URL is valid for table extraction
+ */
+export function isValidTabUrl(url: string | undefined | null): boolean {
+  if (!url) return false;
+  const lowerUrl = url.toLowerCase();
+  const invalidPrefixes = ['chrome://', 'chrome-extension://', 'edge://', 'about:'];
+  return !invalidPrefixes.some(prefix => lowerUrl.startsWith(prefix));
+}
+
+/**
+ * Tests if a URL matches a pattern with wildcard support.
+ * Wildcards (*) match any characters except forward slashes.
+ * Special regex characters in the pattern are properly escaped.
+ * @param url - The URL to test
+ * @param pattern - The pattern to match against (supports * wildcards)
+ * @returns true if the URL matches the pattern
+ */
+export function urlMatchesPattern(url: string, pattern: string): boolean {
+  if (!pattern) return false;
+
+  let urlObj: URL;
+  try {
+    urlObj = new URL(url);
+  } catch {
+    return false;
+  }
+
+  const protocolRegex = /^([^:/?#]+):\/\//;
+  const patternProtocolMatch = pattern.match(protocolRegex);
+  const urlProtocolMatch = url.match(protocolRegex);
+
+  const patternProtocol = patternProtocolMatch?.[1] ?? null;
+  const urlProtocol = urlProtocolMatch?.[1] ?? null;
+  const patternRest = patternProtocolMatch ? pattern.slice(patternProtocolMatch[0].length) : pattern;
+  const urlRestRaw = urlProtocolMatch ? url.slice(urlProtocolMatch[0].length) : url;
+
+  if (patternProtocol) {
+    if (!urlProtocol) return false;
+    const normalizedPatternProtocol = patternProtocol.toLowerCase();
+    const normalizedUrlProtocol = urlProtocol.toLowerCase();
+
+    if (normalizedPatternProtocol !== '*') {
+      if (normalizedPatternProtocol === 'http' || normalizedPatternProtocol === 'https') {
+        if (normalizedUrlProtocol !== 'http' && normalizedUrlProtocol !== 'https') {
+          return false;
+        }
+      } else if (normalizedPatternProtocol !== normalizedUrlProtocol) {
+        return false;
+      }
+    }
+  }
+
+  const hostOnlyPattern = !/[/?#]/.test(patternRest);
+
+  // Track patterns ending with /* (slash-wildcard) separately from patterns ending with * (bare wildcard)
+  const slashWildcardPattern = patternRest.endsWith('/*');
+  const greedyTrailingWildcard = slashWildcardPattern || (!/[/?#]/.test(patternRest) && patternRest.endsWith('*'));
+
+  // When pattern ends with /*, it requires at least one path segment (not just /)
+  // This applies to all hosts, not just IPs
+  if (slashWildcardPattern && urlObj.pathname === '/' && !urlObj.search && !urlObj.hash) {
+    return false;
+  }
+
+  const patternToRegex = (value: string) => {
+    let regex = '';
+    let inQuery = false;
+    let inFragment = false;
+    let inHost = true;
+
+    for (let i = 0; i < value.length; i += 1) {
+      const char = value[i];
+      const nextChar = value[i + 1];
+
+      if (char === '/') {
+        inHost = false;
+        regex += '/';
+        continue;
+      }
+
+      if (char === '?') {
+        inQuery = true;
+        inHost = false;
+        regex += '\\?';
+        continue;
+      }
+
+      if (char === '#') {
+        inFragment = true;
+        inHost = false;
+        regex += '#';
+        continue;
+      }
+
+      if (char === '*' && nextChar === '*') {
+        regex += '.*';
+        i += 1;
+        continue;
+      }
+
+      if (char === '*') {
+        const isLast = i === value.length - 1;
+
+        if (inHost && nextChar === '.') {
+          regex += '(?:[^/]*\\.)?';
+          i += 1;
+          continue;
+        }
+
+        if (inQuery && !inFragment) {
+          regex += '[^&]*';
+        } else if (isLast && greedyTrailingWildcard) {
+          regex += '.*';
+        } else if (!greedyTrailingWildcard && inHost) {
+          regex += '[^/]+';
+        } else {
+          regex += '[^/]+';
+        }
+        continue;
+      }
+
+      if (/[.+^${}()|[\]\\]/.test(char)) {
+        regex += `\\${char}`;
+      } else {
+        regex += char;
+      }
+    }
+
+    return new RegExp(`^${regex}$`);
+  };
+
+  const regex = patternToRegex(patternRest);
+
+  if (hostOnlyPattern) {
+    return regex.test(urlObj.host);
+  }
+
+  const normalizedRest = `${urlObj.host}${urlObj.pathname}${urlObj.search}${urlObj.hash}`;
+  if (regex.test(urlRestRaw)) return true;
+  // if (urlRestRaw !== normalizedRest && regex.test(normalizedRest)) return true;
+  return false;
+}
+
+/**
+ * URL segment type classification
+ */
+export interface UrlSegment {
+  text: string;
+  type: 'protocol' | 'host' | 'path' | 'query';
+}
+
+/**
+ * Parses a URL into clickable segments for the pattern builder UI.
+ * @param url - The URL to parse
+ * @returns Array of URL segments with type information
+ */
+export function parseUrlIntoSegments(url: string): UrlSegment[] {
+  const urlObj = new URL(url);
+  const segments: UrlSegment[] = [];
+
+  segments.push({ text: urlObj.protocol + '//', type: 'protocol' });
+
+  const hostParts = urlObj.hostname.split('.').filter(Boolean);
+  if (hostParts.length <= 1) {
+    segments.push({ text: `${urlObj.hostname}/`, type: 'host' });
+  } else if (hostParts.length === 2) {
+    segments.push({ text: `${urlObj.hostname}/`, type: 'host' });
+  } else {
+    const mainDomain = hostParts.slice(-2).join('.');
+    hostParts.slice(0, -2).forEach(part => {
+      segments.push({ text: `${part}.`, type: 'host' });
+    });
+    segments.push({ text: `${mainDomain}/`, type: 'host' });
+  }
+
+  const pathParts = urlObj.pathname.split('/').filter(p => p);
+  pathParts.forEach(part => {
+    segments.push({ text: part + '/', type: 'path' });
+  });
+
+  if (urlObj.search) {
+    segments.push({ text: urlObj.search, type: 'query' });
+  }
+
+  if (urlObj.hash) {
+    segments.push({ text: urlObj.hash, type: 'query' });
+  }
+
+  return segments;
+}
+
+/**
+ * Builds a pattern string from segments, replacing certain indices with wildcards.
+ * @param segments - Array of URL segments
+ * @param wildcardIndices - Set of indices to replace with wildcards
+ * @returns The pattern string with wildcards
+ */
+export function buildPatternFromSegments(
+  segments: UrlSegment[],
+  wildcardIndices: Set<number>
+): string {
+  if (segments.length === 0) return '';
+
+  const allWildcards = segments.every((_, idx) => wildcardIndices.has(idx));
+  if (allWildcards) return '*';
+
+  return segments
+    .map((seg, idx) => {
+      if (!wildcardIndices.has(idx)) {
+        return seg.text;
+      }
+
+      const isLast = idx === segments.length - 1;
+
+      if (seg.type === 'protocol') {
+        return isLast ? '*' : '*/';
+      }
+
+      if (seg.text.endsWith('/') && !isLast) {
+        return '*/';
+      }
+
+      if (seg.text.endsWith('.') && !isLast) {
+        return '*.';
+      }
+
+      return '*';
+    })
+    .join('');
+}
+
+/**
+ * Escapes HTML special characters to prevent XSS.
+ * @param text - The text to escape
+ * @returns HTML-escaped text
+ */
+export function escapeHtml(text: string): string {
+  return text
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#039;');
+}
+
+/**
+ * Table data structure
+ */
+export interface TableData {
+  id: number;
+  heading: string;
+  data: string[][];
+}
+
+/**
+ * Formats an array of tables into Markdown format.
+ * @param tables - Array of table data objects
+ * @returns Markdown formatted string
+ */
+export function formatToMarkdown(tables: TableData[]): string {
+  let markdown = '';
+
+  tables.forEach((table, index) => {
+    if (index > 0) {
+      markdown += '\n\n';
+    }
+
+    markdown += `## ${table.heading}\n\n`;
+
+    if (table.data.length > 0) {
+      const headerRow = table.data[0].map(cell => String(cell).trim());
+      markdown += `| ${headerRow.join(' | ')} |\n`;
+      markdown += `| ${headerRow.map(() => '---').join(' | ')} |\n`;
+
+      for (let i = 1; i < table.data.length; i++) {
+        const row = table.data[i].map(cell => String(cell).trim());
+        markdown += `| ${row.join(' | ')} |\n`;
+      }
+    }
+  });
+
+  return markdown;
+}
+
+/**
+ * Sanitizes a filename by removing invalid characters.
+ * @param name - The page title or desired filename
+ * @param maxLength - Maximum length for the filename
+ * @returns Sanitized filename safe for file systems
+ */
+export function sanitizeFilename(name: string, maxLength = 200): string {
+  return name
+    .replace(/[<>:"/\\|?*]/g, '-')
+    .replace(/\s+/g, '-')
+    .replace(/-+/g, '-')
+    .slice(0, maxLength);
+}
+
+/**
+ * Finds the intersection of multiple sets of table IDs.
+ * @param sets - Variable number of Sets to intersect
+ * @returns Set containing only elements present in all input sets
+ */
+export function intersectTableIds(...sets: Set<number>[]): Set<number> {
+  if (sets.length === 0) return new Set();
+  if (sets.length === 1) return new Set(sets[0]);
+
+  const [first, ...rest] = sets;
+  const result = new Set<number>();
+
+  for (const id of first) {
+    if (rest.every(set => set.has(id))) {
+      result.add(id);
+    }
+  }
+
+  return result;
+}
+
+/**
+ * Storage key constants
+ */
+export const STORAGE_KEYS = {
+  PREFS: (domain: string) => `prefs_${domain}`,
+  PREFS_ENABLED: (domain: string) => `prefsEnabled_${domain}`,
+  PREFS_PREFIX: 'prefs_',
+  PATTERN_PREFS: 'patternPrefs'
+} as const;
+
+/**
+ * Configuration constants
+ */
+export const CONFIG = {
+  PING_TIMEOUT: 800,
+  INJECTION_DELAY: 300,
+  SEND_MESSAGE_TIMEOUT: 2000,
+  MAX_FILENAME_LENGTH: 200
+} as const;
+
+/**
+ * Pattern preference structure
+ */
+export interface PatternPreference {
+  id: string;
+  pattern: string;
+  domain: string;
+  createdAt: number;
+  tables: number[];
+}
+
+/**
+ * Gets matching table IDs from pattern preferences based on URL.
+ * @param url - The current URL
+ * @param patternPrefs - Array of pattern preferences
+ * @returns Set of table IDs that match the URL via patterns
+ */
+export function getMatchingPatternTables(
+  url: string,
+  patternPrefs: PatternPreference[]
+): Set<number> {
+  const matchedIds = new Set<number>();
+  for (const pref of patternPrefs) {
+    if (urlMatchesPattern(url, pref.pattern)) {
+      pref.tables.forEach(id => matchedIds.add(id));
+    }
+  }
+  return matchedIds;
+}
