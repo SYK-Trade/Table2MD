@@ -18,8 +18,8 @@ declare global {
   }
 }
 
-if (!window[NS + 'headingCache']) {
-  window[NS + 'headingCache'] = null;
+if (!(NS + 'headingCache' in window)) {
+  (window as any)[NS + 'headingCache'] = null;
 }
 
 /**
@@ -37,11 +37,11 @@ function buildHeadingCache(): Element[] {
  * @returns The closest heading element, or null if none found
  */
 function findClosestHeading(table: HTMLTableElement): Element | null {
-  if (!window[NS + 'headingCache']) {
-    window[NS + 'headingCache'] = buildHeadingCache();
+  if (!(window as any)[NS + 'headingCache']) {
+    (window as any)[NS + 'headingCache'] = buildHeadingCache();
   }
 
-  const headings = window[NS + 'headingCache'] as Element[];
+  const headings = (window as any)[NS + 'headingCache'] as Element[];
   let closestHeading: Element | null = null;
 
   for (let i = headings.length - 1; i >= 0; i--) {
@@ -102,11 +102,11 @@ interface ExtractedTable {
 }
 
 // Initialize window-level cache properties
-if (!window[NS + 'cachedTables']) {
-  window[NS + 'cachedTables'] = [];
+if (!(NS + 'cachedTables' in window)) {
+  (window as any)[NS + 'cachedTables'] = [];
 }
-if (!window[NS + 'highlightDebounceTimeout']) {
-  window[NS + 'highlightDebounceTimeout'] = null;
+if (!(NS + 'highlightDebounceTimeout' in window)) {
+  (window as any)[NS + 'highlightDebounceTimeout'] = null;
 }
 
 /**
@@ -116,11 +116,11 @@ if (!window[NS + 'highlightDebounceTimeout']) {
  * @param delay - Delay in milliseconds
  */
 function debounceHighlight(callback: (tableId: number) => void, tableId: number, delay = CONFIG.HIGHLIGHT_DEBOUNCE_DELAY): void {
-  if (window[NS + 'highlightDebounceTimeout']) {
-    clearTimeout(window[NS + 'highlightDebounceTimeout'] as ReturnType<typeof setTimeout>);
+  if ((window as any)[NS + 'highlightDebounceTimeout']) {
+    clearTimeout((window as any)[NS + 'highlightDebounceTimeout'] as ReturnType<typeof setTimeout>);
   }
 
-  window[NS + 'highlightDebounceTimeout'] = setTimeout(() => {
+  (window as any)[NS + 'highlightDebounceTimeout'] = setTimeout(() => {
     callback(tableId);
   }, delay);
 }
@@ -147,8 +147,8 @@ function extractTables(): ExtractedTable[] {
     }
   });
 
-  window[NS + 'cachedTables'] = Array.from(allTables);
-  window[NS + 'headingCache'] = null;
+  (window as any)[NS + 'cachedTables'] = Array.from(allTables);
+  (window as any)[NS + 'headingCache'] = null;
   return tables;
 }
 
@@ -158,7 +158,7 @@ function extractTables(): ExtractedTable[] {
  * @returns The table element or undefined if not found
  */
 function getTableById(tableId: number): HTMLTableElement | undefined {
-  return (window[NS + 'cachedTables'] as HTMLTableElement[])[tableId] || document.querySelectorAll<HTMLTableElement>('table')[tableId];
+  return ((window as any)[NS + 'cachedTables'] as HTMLTableElement[])[tableId] || document.querySelectorAll<HTMLTableElement>('table')[tableId];
 }
 
 /**
@@ -192,8 +192,8 @@ function unflashTable(tableId: number): void {
  * Clears all highlights and styles from all table elements.
  */
 function clearAllHighlights(): void {
-  const allTables = (window[NS + 'cachedTables'] as HTMLTableElement[]).length > 0
-    ? (window[NS + 'cachedTables'] as HTMLTableElement[])
+  const allTables = ((window as any)[NS + 'cachedTables'] as HTMLTableElement[]).length > 0
+    ? ((window as any)[NS + 'cachedTables'] as HTMLTableElement[])
     : Array.from(document.querySelectorAll<HTMLTableElement>('table'));
 
   allTables.forEach(table => {
@@ -267,3 +267,6 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
   // Keep the message channel open in case callers expect async responses
   return true;
 });
+
+// Export to make this file a module (required for declare global)
+export {};

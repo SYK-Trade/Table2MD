@@ -3,8 +3,6 @@
  * These functions have no side effects and are easily testable.
  */
 
-import { domainToUnicode } from 'url';
-
 /**
  * Extracts the domain (hostname) from a URL string.
  * @param url - The URL to extract the domain from
@@ -17,8 +15,7 @@ export function extractDomain(url: string): string {
 
   try {
     const urlObj = new URL(url);
-    const hostname = urlObj.hostname;
-    return domainToUnicode(hostname) || hostname;
+    return urlObj.hostname;
   } catch {
     return '';
   }

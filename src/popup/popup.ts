@@ -3,13 +3,7 @@
  * Handles table extraction, preferences, and download functionality.
  */
 
-// Configuration constants
-const CONFIG = {
-  PING_TIMEOUT: 800,
-  INJECTION_DELAY: 300,
-  SEND_MESSAGE_TIMEOUT: 2000,
-  MAX_FILENAME_LENGTH: 200
-} as const;
+import { CONFIG } from './utils.js';
 
 // Storage key constants
 const STORAGE_KEYS = {
@@ -820,7 +814,7 @@ async function loadPreferencesList(): Promise<void> {
  * @param timeout - Optional timeout in milliseconds
  * @returns Promise that resolves with the response
  */
-function sendMessageToTab(tabId: number, message: unknown, timeout = CONFIG.SEND_MESSAGE_TIMEOUT): Promise<unknown> {
+function sendMessageToTab(tabId: number, message: unknown, timeout: number = CONFIG.SEND_MESSAGE_TIMEOUT): Promise<unknown> {
   return new Promise((resolve, reject) => {
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
@@ -940,22 +934,22 @@ async function loadTableData(): Promise<{ tab: chrome.tabs.Tab; tables: TableDat
     throw new Error('Cannot extract tables from browser pages');
   }
 
-  const ready = await ensureContentScript(tab.id);
+  const ready = await ensureContentScript(tab.id!);
   if (!ready) {
     throw new Error('Content script not available');
   }
 
   let response: unknown;
   try {
-    response = await sendMessageToTab(tab.id, { action: 'extractTables' });
+    response = await sendMessageToTab(tab.id!, { action: 'extractTables' });
   } catch (err) {
     const msg = (err as Error).message;
     if (msg.includes('Receiving end does not exist') ||
         msg.includes('Could not establish connection') ||
         msg.includes('sendMessage timeout')) {
-      const retryReady = await ensureContentScript(tab.id);
+      const retryReady = await ensureContentScript(tab.id!);
       if (!retryReady) throw err;
-      response = await sendMessageToTab(tab.id, { action: 'extractTables' })
+      response = await sendMessageToTab(tab.id!, { action: 'extractTables' })
         .catch(() => ({ tables: [] }));
     } else {
       throw err;
@@ -1046,7 +1040,7 @@ function createTablePreviewElement(table: TableData, tabId: number, savedPrefere
   });
 
   tableDiv.addEventListener('click', (e) => {
-    if (!e.target?.closest('.table-checkbox-label')) {
+    if (!(e.target as Element)?.closest('.table-checkbox-label')) {
       checkbox.checked = !checkbox.checked;
       checkbox.dispatchEvent(new Event('change'));
     }
@@ -1145,7 +1139,7 @@ async function extractTables(): Promise<void> {
     downloadBtn.disabled = false;
     tableList.classList.add('visible');
 
-    renderTableList(tables, tab.id, savedPreferences);
+    renderTableList(tables, tab.id!, savedPreferences);
 
     selectAllCheckbox.checked = selectedTables.size === extractedTables.length;
     updateSelectionCounter();
@@ -1263,7 +1257,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   window.addEventListener('unload', async () => {
     try {
       const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-      if (tab && isValidTabUrl(tab.url)) {
+      if (tab && tab.id && isValidTabUrl(tab.url)) {
         await sendMessageToTab(tab.id, { action: 'clearAllHighlights' })
           .catch(err => console.debug('Clear highlights failed (non-critical):', (err as Error).message));
       }

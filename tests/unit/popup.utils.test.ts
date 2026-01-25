@@ -65,8 +65,10 @@ describe('extractDomain', () => {
   });
 
   it('should handle international domain names', () => {
-    expect(extractDomain('https://müller.example.com')).toBe('müller.example.com');
-    expect(extractDomain('https://example.中国')).toBe('example.中国');
+    // Browser URL.hostname returns punycode for international domains
+    // (domainToUnicode is a Node.js API not available in browsers)
+    expect(extractDomain('https://müller.example.com')).toBe('xn--mller-kva.example.com');
+    expect(extractDomain('https://example.中国')).toBe('example.xn--fiqs8s');
   });
 });
 

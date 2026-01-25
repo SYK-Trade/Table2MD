@@ -1,22 +1,25 @@
 "use strict";
 (() => {
-  const CONFIG = {
+  // src/popup/utils.ts
+  var CONFIG = {
     PING_TIMEOUT: 800,
     INJECTION_DELAY: 300,
     SEND_MESSAGE_TIMEOUT: 2e3,
     MAX_FILENAME_LENGTH: 200
   };
-  const STORAGE_KEYS = {
+
+  // src/popup/popup.ts
+  var STORAGE_KEYS = {
     PREFS: (domain) => `prefs_${domain}`,
     PREFS_ENABLED: (domain) => `prefsEnabled_${domain}`,
     PREFS_PREFIX: "prefs_",
     PATTERN_PREFS: "patternPrefs"
   };
-  let extractedTables = [];
-  let pageTitle = "";
-  let selectedTables = /* @__PURE__ */ new Set();
-  let currentDomain = "";
-  let currentTabUrl = "";
+  var extractedTables = [];
+  var pageTitle = "";
+  var selectedTables = /* @__PURE__ */ new Set();
+  var currentDomain = "";
+  var currentTabUrl = "";
   function showNotification(message, type = "info", duration = 3e3) {
     const container = document.getElementById("toastContainer");
     if (!container) return;
@@ -381,8 +384,8 @@
   async function clearAllPatternPreferences() {
     await chrome.storage.local.set({ [STORAGE_KEYS.PATTERN_PREFS]: [] });
   }
-  let currentUrlSegments = [];
-  let wildcardSegments = /* @__PURE__ */ new Set();
+  var currentUrlSegments = [];
+  var wildcardSegments = /* @__PURE__ */ new Set();
   function setupPatternBuilder(currentUrl) {
     if (typeof currentUrl !== "string" || !currentUrl.trim()) {
       console.warn("setupPatternBuilder: invalid currentUrl provided");
@@ -844,7 +847,7 @@
     window.addEventListener("unload", async () => {
       try {
         const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-        if (tab && isValidTabUrl(tab.url)) {
+        if (tab && tab.id && isValidTabUrl(tab.url)) {
           await sendMessageToTab(tab.id, { action: "clearAllHighlights" }).catch((err) => console.debug("Clear highlights failed (non-critical):", err.message));
         }
       } catch (err) {

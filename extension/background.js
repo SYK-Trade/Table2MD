@@ -1,5 +1,6 @@
 "use strict";
 (() => {
+  // src/background/background.ts
   chrome.runtime.onInstalled.addListener(() => {
     console.log("Table2MD extension installed");
   });

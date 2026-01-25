@@ -1,10 +1,11 @@
 "use strict";
 (() => {
-  const CONFIG = {
+  // src/content/content.ts
+  var CONFIG = {
     HIGHLIGHT_DEBOUNCE_DELAY: 500
   };
-  const NS = "__table2md_6f8a9b2c__";
-  if (!window[NS + "headingCache"]) {
+  var NS = "__table2md_6f8a9b2c__";
+  if (!(NS + "headingCache" in window)) {
     window[NS + "headingCache"] = null;
   }
   function buildHeadingCache() {
@@ -49,10 +50,10 @@
     });
     return rows;
   }
-  if (!window[NS + "cachedTables"]) {
+  if (!(NS + "cachedTables" in window)) {
     window[NS + "cachedTables"] = [];
   }
-  if (!window[NS + "highlightDebounceTimeout"]) {
+  if (!(NS + "highlightDebounceTimeout" in window)) {
     window[NS + "highlightDebounceTimeout"] = null;
   }
   function debounceHighlight(callback, tableId, delay = CONFIG.HIGHLIGHT_DEBOUNCE_DELAY) {

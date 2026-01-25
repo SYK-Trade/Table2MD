@@ -30,7 +30,7 @@ async function build() {
     try {
       await esbuild.build({
         entryPoints: [config.entry],
-        bundle: false,
+        bundle: true,
         outfile: config.outfile,
         target: 'es2020',
         format: 'iife',
@@ -92,7 +92,7 @@ async function watch() {
   for (const config of builds) {
     const ctx = await esbuild.context({
       entryPoints: [config.entry],
-      bundle: false,
+      bundle: true,
       outfile: config.outfile,
       target: 'es2020',
       format: 'iife',
