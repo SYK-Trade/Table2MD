@@ -32,5 +32,8 @@
     "16": "logo.png",
     "48": "logo.png",
     "128": "logo.png"
+  },
+  "content_security_policy": {
+    "extension_pages": "script-src 'self'; object-src 'self'; base-uri 'self'; form-action 'self';"
   }
 }
