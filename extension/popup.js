@@ -35,11 +35,22 @@ function showNotification(message, type = 'info', duration = 3000) {
     error: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm1 15h-2v-2h2v2zm0-4h-2V7h2v6z"/></svg>'
   };
 
-  toast.innerHTML = `
-    <div class="toast-icon">${icons[type] || icons.info}</div>
-    <div class="toast-message">${escapeHtml(message)}</div>
-    <button class="toast-remove">&times;</button>
-  `;
+  // Create toast content using DOM API to prevent XSS
+  const iconDiv = document.createElement('div');
+  iconDiv.className = 'toast-icon';
+  iconDiv.innerHTML = icons[type] || icons.info;
+
+  const messageDiv = document.createElement('div');
+  messageDiv.className = 'toast-message';
+  messageDiv.textContent = message;
+
+  const removeBtn = document.createElement('button');
+  removeBtn.className = 'toast-remove';
+  removeBtn.textContent = '\u00D7'; // Multiplication sign (×)
+
+  toast.appendChild(iconDiv);
+  toast.appendChild(messageDiv);
+  toast.appendChild(removeBtn);
 
   const removeBtn = toast.querySelector('.toast-remove');
   removeBtn.addEventListener('click', () => {
@@ -542,34 +553,79 @@ async function loadPreferencesList() {
   // Render domain prefs
   const domains = Object.keys(domainPrefs);
   if (domains.length === 0) {
-    domainList.innerHTML = '<p class="no-prefs">No domain preferences found.</p>';
+    domainList.textContent = '';
+    const noPrefs = document.createElement('p');
+    noPrefs.className = 'no-prefs';
+    noPrefs.textContent = 'No domain preferences found.';
+    domainList.appendChild(noPrefs);
   } else {
-    domainList.innerHTML = domains.map(domain => {
+    domainList.textContent = '';
+    domains.forEach(domain => {
       const count = domainPrefs[domain].length;
-      return `
-        <div class="preference-item">
-          <span class="domain-name">${domain}</span>
-          <span class="prefs-count">${count} table(s)</span>
-          <button class="clear-pref-btn" data-type="domain" data-domain="${domain}">Clear</button>
-        </div>
-      `;
-    }).join('');
+      const item = document.createElement('div');
+      item.className = 'preference-item';
+
+      const domainSpan = document.createElement('span');
+      domainSpan.className = 'domain-name';
+      domainSpan.textContent = domain;
+
+      const countSpan = document.createElement('span');
+      countSpan.className = 'prefs-count';
+      countSpan.textContent = `${count} table(s)`;
+
+      const clearBtn = document.createElement('button');
+      clearBtn.className = 'clear-pref-btn';
+      clearBtn.dataset.type = 'domain';
+      clearBtn.dataset.domain = domain;
+      clearBtn.textContent = 'Clear';
+
+      item.appendChild(domainSpan);
+      item.appendChild(countSpan);
+      item.appendChild(clearBtn);
+      domainList.appendChild(item);
+    });
   }
 
   // Render pattern prefs
   if (patternPrefs.length === 0) {
-    patternList.innerHTML = '<p class="no-prefs">No pattern preferences found.</p>';
+    patternList.textContent = '';
+    const noPrefs = document.createElement('p');
+    noPrefs.className = 'no-prefs';
+    noPrefs.textContent = 'No pattern preferences found.';
+    patternList.appendChild(noPrefs);
   } else {
-    patternList.innerHTML = patternPrefs.map(pref => `
-      <div class="pattern-pref-item">
-        <div class="pattern-pref-pattern">${escapeHtml(pref.pattern)}</div>
-        <div class="pattern-pref-meta">
-          <span>${pref.domain}</span>
-          <span>${pref.tables.length} table(s)</span>
-        </div>
-        <button class="clear-pref-btn" data-type="pattern" data-pattern="${escapeHtml(pref.pattern)}">Delete</button>
-      </div>
-    `).join('');
+    patternList.textContent = '';
+    patternPrefs.forEach(pref => {
+      const item = document.createElement('div');
+      item.className = 'pattern-pref-item';
+
+      const patternDiv = document.createElement('div');
+      patternDiv.className = 'pattern-pref-pattern';
+      patternDiv.textContent = pref.pattern;
+
+      const metaDiv = document.createElement('div');
+      metaDiv.className = 'pattern-pref-meta';
+
+      const domainSpan = document.createElement('span');
+      domainSpan.textContent = pref.domain;
+
+      const countSpan = document.createElement('span');
+      countSpan.textContent = `${pref.tables.length} table(s)`;
+
+      metaDiv.appendChild(domainSpan);
+      metaDiv.appendChild(countSpan);
+
+      const deleteBtn = document.createElement('button');
+      deleteBtn.className = 'clear-pref-btn';
+      deleteBtn.dataset.type = 'pattern';
+      deleteBtn.dataset.pattern = pref.pattern;
+      deleteBtn.textContent = 'Delete';
+
+      item.appendChild(patternDiv);
+      item.appendChild(metaDiv);
+      item.appendChild(deleteBtn);
+      patternList.appendChild(item);
+    });
   }
 
   // Setup clear buttons for both types
