@@ -220,7 +220,27 @@ async function loadPrefsEnabled(domain) {
 
 // Parse URL into clickable segments
 function parseUrlIntoSegments(url) {
-  const urlObj = new URL(url);
+  // Type checking: ensure url is a string
+  if (typeof url !== 'string') {
+    console.warn('parseUrlIntoSegments: url must be a string, got', typeof url);
+    return [];
+  }
+
+  // Handle empty or falsy URLs
+  if (!url || url.trim() === '') {
+    console.warn('parseUrlIntoSegments: url is empty or whitespace');
+    return [];
+  }
+
+  let urlObj;
+  try {
+    urlObj = new URL(url);
+  } catch (e) {
+    // Invalid URL format
+    console.warn('parseUrlIntoSegments: invalid URL format:', url, e);
+    return [];
+  }
+
   const segments = [];
 
   segments.push({ text: urlObj.protocol + '//', type: 'protocol' });
@@ -469,6 +489,16 @@ let wildcardSegments = new Set();
 
 // Initialize pattern builder with current URL
 function setupPatternBuilder(currentUrl) {
+  // Validate URL before parsing
+  if (typeof currentUrl !== 'string' || !currentUrl.trim()) {
+    console.warn('setupPatternBuilder: invalid currentUrl provided');
+    currentUrlSegments = [];
+    wildcardSegments.clear();
+    renderUrlSegments();
+    updatePatternDisplay();
+    return;
+  }
+
   currentUrlSegments = parseUrlIntoSegments(currentUrl);
   wildcardSegments.clear();
   renderUrlSegments();

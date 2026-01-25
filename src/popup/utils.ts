@@ -185,7 +185,27 @@ export interface UrlSegment {
  * @returns Array of URL segments with type information
  */
 export function parseUrlIntoSegments(url: string): UrlSegment[] {
-  const urlObj = new URL(url);
+  // Type checking: ensure url is a string
+  if (typeof url !== 'string') {
+    console.warn('parseUrlIntoSegments: url must be a string, got', typeof url);
+    return [];
+  }
+
+  // Handle empty or falsy URLs
+  if (!url || url.trim() === '') {
+    console.warn('parseUrlIntoSegments: url is empty or whitespace');
+    return [];
+  }
+
+  let urlObj: URL;
+  try {
+    urlObj = new URL(url);
+  } catch (e) {
+    // Invalid URL format
+    console.warn('parseUrlIntoSegments: invalid URL format:', url, e);
+    return [];
+  }
+
   const segments: UrlSegment[] = [];
 
   segments.push({ text: urlObj.protocol + '//', type: 'protocol' });
