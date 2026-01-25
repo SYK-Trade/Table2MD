@@ -4,3 +4,4 @@ playwright-report/
 .env
 test-results/
 plans/
+extension/
