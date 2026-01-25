@@ -3,8 +3,11 @@ const CONFIG = {
   HIGHLIGHT_DEBOUNCE_DELAY: 500
 };
 
-if (!window.table2MD_headingCache) {
-  window.table2MD_headingCache = null;
+// Unique namespace to prevent conflicts with other extensions
+const NS = '__table2md_6f8a9b2c__';
+
+if (!window[NS + 'headingCache']) {
+  window[NS + 'headingCache'] = null;
 }
 
 function buildHeadingCache() {
@@ -13,11 +16,11 @@ function buildHeadingCache() {
 }
 
 function findClosestHeading(table) {
-  if (!window.table2MD_headingCache) {
-    window.table2MD_headingCache = buildHeadingCache();
+  if (!window[NS + 'headingCache']) {
+    window[NS + 'headingCache'] = buildHeadingCache();
   }
 
-  const headings = window.table2MD_headingCache;
+  const headings = window[NS + 'headingCache'];
   let closestHeading = null;
 
   for (let i = headings.length - 1; i >= 0; i--) {
@@ -63,19 +66,19 @@ function extractTableData(table) {
   return rows;
 }
 
-if (!window.table2MD_cachedTables) {
-  window.table2MD_cachedTables = [];
+if (!window[NS + 'cachedTables']) {
+  window[NS + 'cachedTables'] = [];
 }
-if (!window.table2MD_highlightDebounceTimeout) {
-  window.table2MD_highlightDebounceTimeout = null;
+if (!window[NS + 'highlightDebounceTimeout']) {
+  window[NS + 'highlightDebounceTimeout'] = null;
 }
 
 function debounceHighlight(callback, tableId, delay = CONFIG.HIGHLIGHT_DEBOUNCE_DELAY) {
-  if (window.table2MD_highlightDebounceTimeout) {
-    clearTimeout(window.table2MD_highlightDebounceTimeout);
+  if (window[NS + 'highlightDebounceTimeout']) {
+    clearTimeout(window[NS + 'highlightDebounceTimeout']);
   }
 
-  window.table2MD_highlightDebounceTimeout = setTimeout(() => {
+  window[NS + 'highlightDebounceTimeout'] = setTimeout(() => {
     callback(tableId);
   }, delay);
 }
@@ -98,13 +101,13 @@ function extractTables() {
     }
   });
 
-  window.table2MD_cachedTables = Array.from(allTables);
-  window.table2MD_headingCache = null;
+  window[NS + 'cachedTables'] = Array.from(allTables);
+  window[NS + 'headingCache'] = null;
   return tables;
 }
 
 function getTableById(tableId) {
-  return window.table2MD_cachedTables[tableId] || document.querySelectorAll('table')[tableId];
+  return window[NS + 'cachedTables'][tableId] || document.querySelectorAll('table')[tableId];
 }
 
 function flashTable(tableId) {
@@ -127,7 +130,7 @@ function unflashTable(tableId) {
 }
 
 function clearAllHighlights() {
-  const allTables = window.table2MD_cachedTables.length > 0 ? window.table2MD_cachedTables : document.querySelectorAll('table');
+  const allTables = window[NS + 'cachedTables'].length > 0 ? window[NS + 'cachedTables'] : document.querySelectorAll('table');
   allTables.forEach(table => {
     table.style.outline = '';
     table.style.outlineOffset = '';
