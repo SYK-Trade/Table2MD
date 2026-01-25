@@ -3,3 +3,4 @@ dist/
 playwright-report/
 .env
 test-results/
+plans/
