@@ -1,0 +1,63 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" aria-label="Table to Markdown Icon">
+  <!-- Background -->
+  <rect width="1024" height="1024" rx="180" fill="#000"/>
+
+  <!-- Table -->
+  <rect
+    x="160"
+    y="220"
+    width="620"
+    height="460"
+    rx="48"
+    fill="none"
+    stroke="#ffffff"
+    stroke-width="36"
+  />
+
+  <!-- Header row -->
+  <rect
+    x="160"
+    y="220"
+    width="620"
+    height="110"
+    rx="36"
+    fill="#ffffff"
+    opacity="0.14"
+  />
+
+  <!-- Rows -->
+  <g stroke="#ffffff" stroke-width="16" opacity="0.45">
+    <line x1="160" y1="380" x2="780" y2="380"/>
+    <line x1="160" y1="500" x2="780" y2="500"/>
+  </g>
+
+  <!-- MD backing (extended to fully mask table under D) -->
+  <rect
+    x="520"
+    y="520"
+    width="320"
+    height="300"
+    rx="48"
+    fill="#000"
+  />
+
+  <!-- MD monogram -->
+  <path
+    d="
+      M540 780
+      V540
+      L650 700
+      L760 540
+      V780
+      H820
+      C900 780 940 735 940 660
+      C940 585 900 540 820 540
+      H760
+    "
+    fill="none"
+    stroke="#ffffff"
+    stroke-width="64"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+  />
+</svg>
