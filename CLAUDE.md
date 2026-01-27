@@ -8,26 +8,28 @@ Table2MD is a Chrome/Chromium extension (Manifest V3) that extracts HTML tables 
 
 ## Architecture
 
-### Hybrid Codebase Structure
+### TypeScript Source with Build Output
 
-This project uses a unique dual-source pattern:
+This project uses TypeScript as the single source of truth. The `extension/` directory contains built JavaScript files generated from `src/` by esbuild.
 
-- **Runtime files (`extension/`)**: Vanilla JavaScript files (`extension/popup.js`, `extension/content.js`) that are loaded by the browser
-- **Source files (`src/`)**: TypeScript versions that mirror the JS logic, used for type-safe testing
+- **Source files (`src/`)**: TypeScript files - edit these
+- **Output files (`extension/`)**: Built by esbuild - do not edit directly
 
-When making changes to core logic, update **both** the runtime JS file and its corresponding TypeScript source in `src/`. The tests run against the TypeScript versions.
+**Important:** The `extension/` directory is gitignored. Always edit source files in `src/` and run `npm run build` (or `npm run dev` for watch mode) to rebuild.
 
 ### Key Files
 
-| File | Purpose |
-|------|---------|
-| `extension/manifest.json` | Extension config (Manifest V3, permissions, content scripts) |
-| `extension/popup.js` | Popup UI logic (765 lines) - table extraction, preferences, download |
-| `extension/content.js` | Content script (194 lines) - DOM traversal, table highlighting, message handling |
-| `extension/background.js` | Service worker - minimal logging only |
-| `src/popup/chrome-api.ts` | Chrome API wrappers with dependency injection for testability |
-| `src/popup/utils.ts` | Pure utility functions (no side effects) |
-| `src/content/table-extractor.ts` | Table extraction and heading detection logic |
+| Source File (`src/`) | Purpose |
+|---------------------|---------|
+| `popup/popup.ts` | Popup UI logic - table extraction, preferences, download |
+| `popup/chrome-api.ts` | Chrome API wrappers with dependency injection for testability |
+| `popup/utils.ts` | Pure utility functions (no side effects) |
+| `popup/popup.html` | Popup HTML structure |
+| `popup/styles.css` | Popup styles |
+| `content/content.ts` | Content script - DOM traversal, table highlighting, message handling |
+| `content/table-extractor.ts` | Table extraction and heading detection logic |
+| `background/background.ts` | Service worker - minimal logging only |
+| `manifest.json` | Extension config (Manifest V3, permissions, content scripts) |
 
 ### Message Passing Flow
 
@@ -47,11 +49,18 @@ Popup ↔ Content Script communication via `chrome.runtime.sendMessage` / `chrom
 
 ## Development Commands
 
-**Install dependencies (Bun is preferred):**
+**Install dependencies:**
 ```bash
 bun install
 # or
 npm ci
+```
+
+**Build the extension:**
+```bash
+npm run build          # Build TypeScript to extension/
+npm run build:watch    # Watch mode - rebuilds on file changes
+npm run dev            # Alias for build:watch
 ```
 
 **Run tests:**
@@ -66,6 +75,13 @@ bun run test:all --run         # All test suites
 **Important:** Use `npx vitest` or `npm test` for unit tests. Do NOT use `bun test` directly as it uses bun's native test runner which doesn't load the vitest config or provide the jsdom environment.
 
 **Load extension for development:**
+1. Run `npm run build` to build the extension files
+2. Open Chrome/Edge to `chrome://extensions/`
+3. Enable "Developer mode"
+4. Click "Load unpacked" and select the `extension/` directory
+5. After making changes: run `npm run build` again, then click the refresh button on the extension card
+
+**For active development:** Use `npm run dev` to automatically rebuild when you save changes.
 1. Open Chrome/Edge to `chrome://extensions/`
 2. Enable "Developer mode"
 3. Click "Load unpacked" and select the `extension/` directory
@@ -82,7 +98,7 @@ Test fixtures are in `tests/fixtures/`.
 
 ## Code Style
 
-- **JavaScript**: camelCase for functions/variables, UPPER_SNAKE_CASE for constants, `const`/`let` only (no `var`)
+- **TypeScript/JavaScript**: camelCase for functions/variables, UPPER_SNAKE_CASE for constants, `const`/`let` only (no `var`)
 - **CSS**: kebab-case classes, 2-space indent, system font stack
 - **HTML**: Semantic elements, 2-space indent, inline SVG icons
 
@@ -90,5 +106,5 @@ Test fixtures are in `tests/fixtures/`.
 
 - **Window-level caching**: Content script uses `window.table2MD_*` properties for performance (heading cache, highlighted tables)
 - **Debouncing**: Highlight operations are debounced 500ms
-- **Retry logic**: Content script injection has ping-retry pattern (extension/popup.js:167-189)
+- **Retry logic**: Content script injection has ping-retry pattern (src/popup/popup.ts:167-189)
 - **Always return true**: Message listeners must return `true` to keep channel open for async responses
