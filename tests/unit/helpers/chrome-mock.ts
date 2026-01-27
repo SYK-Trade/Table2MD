@@ -4,7 +4,7 @@
  */
 
 import { vi } from 'vitest';
-import type { ChromeAPI } from '@/popup/chrome-api';
+import type { ChromeAPI, ChromeRuntime } from '@/popup/chrome-api';
 
 /**
  * Mock storage data for testing
@@ -74,12 +74,16 @@ export function createMockTabs() {
           url: 'https://example.com',
           title: 'Example Page',
           active: true,
-          currentWindow: true,
           index: 0,
           windowId: 1,
           highlighted: false,
           pinned: false,
           status: 'complete',
+          incognito: false,
+          selected: true,
+          discarded: false,
+          autoDiscardable: true,
+          groupId: 1,
         },
       ]);
     }),
@@ -97,7 +101,7 @@ export function createMockTabs() {
  */
 export function createMockScripting() {
   return {
-    executeScript: vi.fn((injection: chrome.scripting.ScriptInjection, callback?: () => void) => {
+    executeScript: vi.fn((injection: chrome.scripting.ScriptInjection<[string], any>, callback?: () => void) => {
       callback?.();
     }),
   };
@@ -107,11 +111,11 @@ export function createMockScripting() {
  * Creates a mock Chrome runtime API
  */
 export function createMockRuntime() {
-  let _lastError: chrome.runtime.LastError | null = null;
+  let _lastError: { message: string } | null = null;
 
   return {
     get lastError() { return _lastError; },
-    set lastError(value: chrome.runtime.LastError | null) { _lastError = value; },
+    set lastError(value: { message: string } | null) { _lastError = value; },
     getManifest: vi.fn(() => ({ name: 'Table2MD', version: '1.0.0' })),
     getURL: vi.fn((path: string) => `chrome-extension://test/${path}`),
     id: 'test-extension-id',
@@ -122,7 +126,7 @@ export function createMockRuntime() {
     },
     sendMessage: vi.fn(),
     // Helper methods for testing
-    _setLastError: (error: chrome.runtime.LastError | null) => {
+    _setLastError: (error: { message: string } | null) => {
       _lastError = error;
     },
   };
@@ -136,7 +140,7 @@ export function createMockChromeAPI(): ChromeAPI {
     storage: createMockStorage(),
     tabs: createMockTabs(),
     scripting: createMockScripting(),
-    runtime: createMockRuntime() as unknown as typeof chrome.runtime,
+    runtime: createMockRuntime() as unknown as ChromeRuntime,
   };
 }
 

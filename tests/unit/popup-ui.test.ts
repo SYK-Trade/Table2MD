@@ -276,9 +276,9 @@ describe('popup.js UI/DOM Functions', () => {
     it('should set correct table IDs', () => {
       const previewDiv = renderTableList(sampleTables, 123, null);
       const tablePreviews = previewDiv.querySelectorAll('.table-preview');
-      expect(tablePreviews[0].dataset.tableId).toBe('0');
-      expect(tablePreviews[1].dataset.tableId).toBe('1');
-      expect(tablePreviews[2].dataset.tableId).toBe('2');
+      expect((tablePreviews[0] as HTMLElement).dataset.tableId).toBe('0');
+      expect((tablePreviews[1] as HTMLElement).dataset.tableId).toBe('1');
+      expect((tablePreviews[2] as HTMLElement).dataset.tableId).toBe('2');
     });
 
     it('should display table headings', () => {

@@ -10,7 +10,7 @@
     "forceConsistentCasingInFileNames": true,
     "resolveJsonModule": true,
     "allowSyntheticDefaultImports": true,
-    "types": ["chrome", "vitest/globals", "@playwright/test"],
+    "types": ["chrome", "vitest/globals", "node"],
     "baseUrl": ".",
     "paths": {
       "@/*": ["./src/*"]

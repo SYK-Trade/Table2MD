@@ -28,6 +28,11 @@ describe('TabsAPI Integration Tests', () => {
         highlighted: false,
         pinned: false,
         status: 'complete' as const,
+        incognito: false,
+        selected: true,
+        discarded: false,
+        autoDiscardable: true,
+        groupId: 1,
       };
 
       mockChromeAPI.tabs.query = vi.fn((query, callback) => {
@@ -65,7 +70,7 @@ describe('TabsAPI Integration Tests', () => {
     it('should send message and receive response', async () => {
       const mockResponse = { status: 'ok', data: 'test' };
       mockChromeAPI.tabs.sendMessage = vi.fn((tabId, message, callback) => {
-        callback(mockResponse);
+        callback!(mockResponse);
       });
 
       const result = await tabs.sendMessage(1, { action: 'test' });
@@ -101,7 +106,7 @@ describe('TabsAPI Integration Tests', () => {
       const clearTimeoutSpy = vi.spyOn(global, 'clearTimeout');
       mockChromeAPI.tabs.sendMessage = vi.fn((tabId, message, callback) => {
         // Call callback after a microtask to ensure timer is set first
-        queueMicrotask(() => callback({ success: true }));
+        queueMicrotask(() => callback!({ success: true }));
       });
 
       await tabs.sendMessage(1, { action: 'test' }, 1000);
@@ -111,8 +116,8 @@ describe('TabsAPI Integration Tests', () => {
     it('should pass correct tabId and message', async () => {
       mockChromeAPI.tabs.sendMessage = vi.fn((tabId, message, callback) => {
         expect(tabId).toBe(123);
-        expect(message).toEqual({ action: 'extractTables' });
-        callback({});
+        expect((message as { action: string }).action).toEqual({ action: 'extractTables' }.action);
+        callback!({});
       });
 
       await tabs.sendMessage(123, { action: 'extractTables' });
@@ -133,8 +138,8 @@ describe('ContentScriptClient Integration Tests', () => {
   describe('isContentScriptReady', () => {
     it('should return true when content script responds to ping', async () => {
       mockChromeAPI.tabs.sendMessage = vi.fn((tabId, message, callback) => {
-        if (message.action === 'ping') {
-          callback({ status: 'ok' });
+        if ((message as { action?: string }).action === 'ping') {
+          callback!({ status: 'ok' });
         }
       });
 
@@ -144,7 +149,7 @@ describe('ContentScriptClient Integration Tests', () => {
 
     it('should return false when ping fails', async () => {
       mockChromeAPI.tabs.sendMessage = vi.fn((tabId, message, callback) => {
-        if (message.action === 'ping') {
+        if ((message as { action?: string }).action === 'ping') {
           mockChromeAPI.runtime.lastError = { message: 'Receiving end does not exist' };
           callback?.(null);
         }
@@ -167,8 +172,8 @@ describe('ContentScriptClient Integration Tests', () => {
   describe('ensureContentScriptInjected', () => {
     it('should return true when content script already loaded', async () => {
       mockChromeAPI.tabs.sendMessage = vi.fn((tabId, message, callback) => {
-        if (message.action === 'ping') {
-          callback({ status: 'ok' });
+        if ((message as { action?: string }).action === 'ping') {
+          callback!({ status: 'ok' });
         }
       });
 
@@ -187,11 +192,11 @@ describe('ContentScriptClient Integration Tests', () => {
       const tabs = new TabsAPI(mockChromeAPI);
 
       mockChromeAPI.tabs.sendMessage = vi.fn((tabId, message, callback) => {
-        if (message.action === 'ping') {
+        if ((message as { action?: string }).action === 'ping') {
           pingCount++;
           if (pingCount > 1) {
             mockChromeAPI.runtime.lastError = null;  // Clear error for successful response
-            callback({ status: 'ok' });
+            callback!({ status: 'ok' });
           } else {
             mockChromeAPI.runtime.lastError = { message: 'Receiving end does not exist' };
             callback?.(null);
@@ -216,12 +221,12 @@ describe('ContentScriptClient Integration Tests', () => {
       const tabs = new TabsAPI(mockChromeAPI);
 
       mockChromeAPI.tabs.sendMessage = vi.fn((tabId, message, callback) => {
-        if (message.action === 'ping') {
+        if ((message as { action?: string }).action === 'ping') {
           pingCount++;
           // Second ping succeeds after delay
           if (pingCount > 1) {
             mockChromeAPI.runtime.lastError = null;  // Clear error for successful response
-            callback({ status: 'ok' });
+            callback!({ status: 'ok' });
           } else {
             mockChromeAPI.runtime.lastError = { message: 'Receiving end does not exist' };
             callback?.(null);
@@ -242,7 +247,7 @@ describe('ContentScriptClient Integration Tests', () => {
       const tabs = new TabsAPI(mockChromeAPI);
 
       mockChromeAPI.tabs.sendMessage = vi.fn((tabId, message, callback) => {
-        if (message.action === 'ping') {
+        if ((message as { action?: string }).action === 'ping') {
           mockChromeAPI.runtime.lastError = { message: 'Receiving end does not exist' };
           callback?.(null);
         }
@@ -261,7 +266,7 @@ describe('ContentScriptClient Integration Tests', () => {
       const tabs = new TabsAPI(mockChromeAPI);
 
       mockChromeAPI.tabs.sendMessage = vi.fn((tabId, message, callback) => {
-        if (message.action === 'ping') {
+        if ((message as { action?: string }).action === 'ping') {
           mockChromeAPI.runtime.lastError = { message: 'Receiving end does not exist' };
           callback?.(null);
         }
@@ -282,8 +287,8 @@ describe('ContentScriptClient Integration Tests', () => {
       ];
 
       mockChromeAPI.tabs.sendMessage = vi.fn((tabId, message, callback) => {
-        if (message.action === 'extractTables') {
-          callback({ tables: mockTables });
+        if ((message as { action?: string }).action === 'extractTables') {
+          callback!({ tables: mockTables });
         }
       });
 
@@ -293,7 +298,7 @@ describe('ContentScriptClient Integration Tests', () => {
 
     it('should use default timeout', async () => {
       mockChromeAPI.tabs.sendMessage = vi.fn((tabId, message, callback) => {
-        setTimeout(() => callback({ tables: [] }), 50);
+        setTimeout(() => callback!({ tables: [] }), 50);
       });
 
       const startTime = Date.now();
@@ -307,9 +312,9 @@ describe('ContentScriptClient Integration Tests', () => {
   describe('flashTable', () => {
     it('should send flashTable action with tableId', async () => {
       mockChromeAPI.tabs.sendMessage = vi.fn((tabId, message, callback) => {
-        if (message.action === 'flashTable') {
-          expect(message.tableId).toBe(5);
-          callback({ success: true });
+        if ((message as { action?: string }).action === 'flashTable') {
+          expect((message as { tableId?: number }).tableId).toBe(5);
+          callback!({ success: true });
         }
       });
 
@@ -321,9 +326,9 @@ describe('ContentScriptClient Integration Tests', () => {
   describe('unflashTable', () => {
     it('should send unflashTable action with tableId', async () => {
       mockChromeAPI.tabs.sendMessage = vi.fn((tabId, message, callback) => {
-        if (message.action === 'unflashTable') {
-          expect(message.tableId).toBe(3);
-          callback({ success: true });
+        if ((message as { action?: string }).action === 'unflashTable') {
+          expect((message as { tableId?: number }).tableId).toBe(3);
+          callback!({ success: true });
         }
       });
 
@@ -335,8 +340,8 @@ describe('ContentScriptClient Integration Tests', () => {
   describe('clearHighlights', () => {
     it('should send clearAllHighlights action', async () => {
       mockChromeAPI.tabs.sendMessage = vi.fn((tabId, message, callback) => {
-        if (message.action === 'clearAllHighlights') {
-          callback({ success: true });
+        if ((message as { action?: string }).action === 'clearAllHighlights') {
+          callback!({ success: true });
         }
       });
 

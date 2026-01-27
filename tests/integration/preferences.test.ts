@@ -303,7 +303,7 @@ describe('Preferences Management Integration Tests', () => {
 
       const result = await storage.get(STORAGE_KEYS.PATTERN_PREFS);
       expect(result[STORAGE_KEYS.PATTERN_PREFS]).toHaveLength(1);
-      expect(result[STORAGE_KEYS.PATTERN_PREFS][0].id).toBe('pattern_1');
+      expect((result[STORAGE_KEYS.PATTERN_PREFS] as PatternPreference[])[0].id).toBe('pattern_1');
     });
 
     it('should clear all pattern preferences', async () => {

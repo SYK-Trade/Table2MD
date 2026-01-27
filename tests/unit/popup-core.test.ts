@@ -137,7 +137,7 @@ describe('popup.js Core Functions', () => {
   });
 
   describe('buildPatternFromSegments', () => {
-    const sampleSegments = [
+    const sampleSegments: { text: string; type: 'protocol' | 'host' | 'path' | 'query' }[] = [
       { text: 'https://', type: 'protocol' },
       { text: 'example.com/', type: 'host' },
       { text: 'path/', type: 'path' },

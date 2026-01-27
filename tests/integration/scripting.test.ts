@@ -4,7 +4,7 @@
  */
 
 import { describe, it, expect, beforeEach, vi } from 'vitest';
-import { ScriptingAPI, TabsAPI, ContentScriptClient } from '../../src/popup/chrome-api';
+import { ScriptingAPI, TabsAPI, ContentScriptClient, type ChromeAPI } from '../../src/popup/chrome-api';
 import { createMockChromeAPI } from '../unit/helpers/chrome-mock';
 
 // Create fresh mock for each test run
@@ -300,10 +300,15 @@ describe('ScriptingAPI Integration Tests', () => {
           getManifest: vi.fn(() => ({ name: 'Table2MD' })),
           getURL: vi.fn((path: string) => `chrome-extension://test/${path}`),
           id: 'test-extension-id',
+          onMessage: {
+            addListener: vi.fn(),
+            removeListener: vi.fn(),
+            hasListener: vi.fn(),
+          },
         }
       };
 
-      const customScripting = new ScriptingAPI(customChromeAPI);
+      const customScripting = new ScriptingAPI(customChromeAPI as unknown as ChromeAPI);
 
       await customScripting.injectScript(789, 'content.js');
 

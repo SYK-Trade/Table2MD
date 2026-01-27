@@ -13,6 +13,10 @@ export interface ChromeStorage {
   ): void;
   set(items: Record<string, unknown>, callback?: () => void): void;
   remove(keys: string | string[], callback?: () => void): void;
+  // Test helper methods (optional, only available in mocks)
+  _clear?: () => void;
+  _setData?: (data: Record<string, unknown>) => void;
+  _getData?: () => Record<string, unknown>;
 }
 
 /**

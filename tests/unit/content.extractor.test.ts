@@ -16,7 +16,7 @@ import {
   clearAllHighlights,
   createDebouncedHighlight,
   CONFIG
-} from '@/src/content/table-extractor';
+} from '@/content/table-extractor';
 
 describe('buildHeadingCache', () => {
   beforeEach(() => {
