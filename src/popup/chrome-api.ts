@@ -28,7 +28,7 @@ export interface ChromeTabs {
  */
 export interface ChromeScripting {
   executeScript(
-    injection: chrome.scripting.ScriptInjection,
+    injection: chrome.scripting.ScriptInjection<[string], any>,
     callback?: () => void
   ): void;
 }
@@ -67,7 +67,10 @@ class RealChromeScripting implements ChromeScripting {
 
 class RealChromeRuntime implements ChromeRuntime {
   get lastError() {
-    return chrome.runtime.lastError;
+    const error = chrome.runtime.lastError;
+    if (!error?.message) return null;
+    // Chrome's LastError may have additional properties, but we only need message
+    return { message: error.message };
   }
 
   get onMessage() {

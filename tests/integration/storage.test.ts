@@ -3,8 +3,8 @@
  */
 
 import { describe, it, expect, beforeEach, vi } from 'vitest';
-import { StorageAPI } from '@/src/popup/chrome-api';
-import { STORAGE_KEYS } from '@/src/popup/utils';
+import { StorageAPI } from '@/popup/chrome-api';
+import { STORAGE_KEYS } from '@/popup/utils';
 import { mockChromeAPI } from './setup';
 
 describe('StorageAPI Integration Tests', () => {
@@ -194,7 +194,8 @@ describe('StorageAPI Integration Tests', () => {
       const all = await storage.getAll();
       const prefKeys = Object.keys(all).filter(key => key.startsWith(STORAGE_KEYS.PREFS_PREFIX));
 
-      expect(prefKeys).toEqual(['prefs_example.com', 'prefsEnabled_example.com']);
+      // Only 'prefs_example.com' starts with 'prefs_'; 'prefsEnabled_example.com' starts with 'prefsEnabled_'
+      expect(prefKeys).toEqual(['prefs_example.com']);
     });
 
     it('should clear domain preferences', async () => {

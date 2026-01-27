@@ -3,13 +3,13 @@
  */
 
 import { describe, it, expect, beforeEach, vi } from 'vitest';
-import { StorageAPI } from '@/src/popup/chrome-api';
+import { StorageAPI } from '@/popup/chrome-api';
 import {
   STORAGE_KEYS,
   urlMatchesPattern,
   getMatchingPatternTables,
   type PatternPreference
-} from '@/src/popup/utils';
+} from '@/popup/utils';
 import { mockChromeAPI } from './setup';
 
 describe('Preferences Management Integration Tests', () => {

@@ -11,18 +11,7 @@ const mockChromeAPI = createMockChromeAPI();
 
 // Override global chrome with our mock
 (global.chrome as any) = {
-  runtime: {
-    lastError: null,
-    getManifest: vi.fn(() => ({ name: 'Table2MD', version: '1.0.0' })),
-    getURL: vi.fn((path: string) => `chrome-extension://test/${path}`),
-    id: 'test-extension-id',
-    onMessage: {
-      addListener: vi.fn(),
-      removeListener: vi.fn(),
-      hasListener: vi.fn(),
-    },
-    sendMessage: vi.fn(),
-  },
+  runtime: mockChromeAPI.runtime,
   storage: {
     local: {
       get: mockChromeAPI.storage.get,
@@ -45,7 +34,9 @@ const mockChromeAPI = createMockChromeAPI();
 export { mockChromeAPI };
 
 beforeEach(() => {
-  // Reset storage before each test
+  // Reset storage and runtime state before each test
   mockChromeAPI.storage._clear?.();
+  mockChromeAPI.runtime.lastError = null;
+  // Reset all vi mocks
   vi.clearAllMocks();
 });

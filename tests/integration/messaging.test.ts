@@ -3,8 +3,8 @@
  */
 
 import { describe, it, expect, beforeEach, vi } from 'vitest';
-import { TabsAPI, ContentScriptClient } from '@/src/popup/chrome-api';
-import { CONFIG } from '@/src/popup/utils';
+import { TabsAPI, ContentScriptClient } from '@/popup/chrome-api';
+import { CONFIG } from '@/popup/utils';
 import { mockChromeAPI } from './setup';
 
 describe('TabsAPI Integration Tests', () => {
@@ -100,7 +100,8 @@ describe('TabsAPI Integration Tests', () => {
     it('should clear timeout on successful response', async () => {
       const clearTimeoutSpy = vi.spyOn(global, 'clearTimeout');
       mockChromeAPI.tabs.sendMessage = vi.fn((tabId, message, callback) => {
-        callback({ success: true });
+        // Call callback after a microtask to ensure timer is set first
+        queueMicrotask(() => callback({ success: true }));
       });
 
       await tabs.sendMessage(1, { action: 'test' }, 1000);
@@ -189,6 +190,7 @@ describe('ContentScriptClient Integration Tests', () => {
         if (message.action === 'ping') {
           pingCount++;
           if (pingCount > 1) {
+            mockChromeAPI.runtime.lastError = null;  // Clear error for successful response
             callback({ status: 'ok' });
           } else {
             mockChromeAPI.runtime.lastError = { message: 'Receiving end does not exist' };
@@ -218,6 +220,7 @@ describe('ContentScriptClient Integration Tests', () => {
           pingCount++;
           // Second ping succeeds after delay
           if (pingCount > 1) {
+            mockChromeAPI.runtime.lastError = null;  // Clear error for successful response
             callback({ status: 'ok' });
           } else {
             mockChromeAPI.runtime.lastError = { message: 'Receiving end does not exist' };

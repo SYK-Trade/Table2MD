@@ -4,7 +4,7 @@
  */
 
 import { vi } from 'vitest';
-import type { ChromeAPI } from '@/src/popup/chrome-api';
+import type { ChromeAPI } from '@/popup/chrome-api';
 
 /**
  * Mock storage data for testing
@@ -107,10 +107,11 @@ export function createMockScripting() {
  * Creates a mock Chrome runtime API
  */
 export function createMockRuntime() {
-  let lastError: chrome.runtime.LastError | null = null;
+  let _lastError: chrome.runtime.LastError | null = null;
 
   return {
-    lastError,
+    get lastError() { return _lastError; },
+    set lastError(value: chrome.runtime.LastError | null) { _lastError = value; },
     getManifest: vi.fn(() => ({ name: 'Table2MD', version: '1.0.0' })),
     getURL: vi.fn((path: string) => `chrome-extension://test/${path}`),
     id: 'test-extension-id',
@@ -122,7 +123,7 @@ export function createMockRuntime() {
     sendMessage: vi.fn(),
     // Helper methods for testing
     _setLastError: (error: chrome.runtime.LastError | null) => {
-      lastError = error;
+      _lastError = error;
     },
   };
 }
