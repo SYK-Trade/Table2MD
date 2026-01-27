@@ -189,7 +189,7 @@ async function savePreferences(domain: string, selectedIds: Set<number>): Promis
   prefs[STORAGE_KEYS.PREFS(domain)] = Array.from(selectedIds);
 
   return new Promise((resolve) => {
-    chrome.storage.local.set(prefs, resolve);
+    chrome.storage.sync.set(prefs, resolve);
   });
 }
 
@@ -203,7 +203,7 @@ async function loadPreferences(domain: string): Promise<Set<number> | null> {
 
   const key = STORAGE_KEYS.PREFS(domain);
   return new Promise((resolve) => {
-    chrome.storage.local.get(key, (result) => {
+    chrome.storage.sync.get(key, (result) => {
       if (Object.prototype.hasOwnProperty.call(result, key)) {
         const savedIds = result[key] as number[];
         resolve(new Set(savedIds || []));
@@ -223,7 +223,7 @@ async function clearPreferences(domain: string): Promise<void> {
 
   const key = STORAGE_KEYS.PREFS(domain);
   return new Promise((resolve) => {
-    chrome.storage.local.remove(key, resolve);
+    chrome.storage.sync.remove(key, resolve);
   });
 }
 
@@ -233,7 +233,7 @@ async function clearPreferences(domain: string): Promise<void> {
  */
 async function getAllPreferences(): Promise<Record<string, number[]>> {
   return new Promise((resolve) => {
-    chrome.storage.local.get(null, (result) => {
+    chrome.storage.sync.get(null, (result) => {
       const prefs: Record<string, number[]> = {};
       Object.keys(result).forEach(key => {
         if (key.startsWith(STORAGE_KEYS.PREFS_PREFIX)) {
@@ -252,10 +252,10 @@ async function getAllPreferences(): Promise<Record<string, number[]>> {
 async function clearAllPreferences(): Promise<void> {
   await Promise.all([
     new Promise<void>((resolve) => {
-      chrome.storage.local.get(null, (result) => {
+      chrome.storage.sync.get(null, (result) => {
         const keysToRemove = Object.keys(result).filter(key => key.startsWith(STORAGE_KEYS.PREFS_PREFIX));
         if (keysToRemove.length > 0) {
-          chrome.storage.local.remove(keysToRemove, () => resolve());
+          chrome.storage.sync.remove(keysToRemove, () => resolve());
         } else {
           resolve();
         }
@@ -275,7 +275,7 @@ async function savePrefsEnabled(domain: string, enabled: boolean): Promise<void>
 
   const key = STORAGE_KEYS.PREFS_ENABLED(domain);
   return new Promise((resolve) => {
-    chrome.storage.local.set({ [key]: enabled }, resolve);
+    chrome.storage.sync.set({ [key]: enabled }, resolve);
   });
 }
 
@@ -289,7 +289,7 @@ async function loadPrefsEnabled(domain: string): Promise<boolean> {
 
   const key = STORAGE_KEYS.PREFS_ENABLED(domain);
   return new Promise((resolve) => {
-    chrome.storage.local.get(key, (result) => {
+    chrome.storage.sync.get(key, (result) => {
       if (result[key] === undefined) {
         resolve(false);
       } else {
@@ -530,7 +530,7 @@ function urlMatchesPattern(url: string, pattern: string): boolean {
  */
 async function loadAllPatternPreferences(): Promise<PatternPreference[]> {
   return new Promise((resolve) => {
-    chrome.storage.local.get(STORAGE_KEYS.PATTERN_PREFS, (result) => {
+    chrome.storage.sync.get(STORAGE_KEYS.PATTERN_PREFS, (result) => {
       resolve((result[STORAGE_KEYS.PATTERN_PREFS] as PatternPreference[]) || []);
     });
   });
@@ -560,7 +560,7 @@ async function savePatternPreferences(pattern: string, domain: string, tableIds:
     allPrefs.push(prefData);
   }
 
-  await chrome.storage.local.set({ [STORAGE_KEYS.PATTERN_PREFS]: allPrefs });
+  await chrome.storage.sync.set({ [STORAGE_KEYS.PATTERN_PREFS]: allPrefs });
 }
 
 /**
@@ -570,7 +570,7 @@ async function savePatternPreferences(pattern: string, domain: string, tableIds:
 async function deletePatternPreferences(pattern: string): Promise<void> {
   const allPrefs = await loadAllPatternPreferences();
   const filtered = allPrefs.filter(p => p.pattern !== pattern);
-  await chrome.storage.local.set({ [STORAGE_KEYS.PATTERN_PREFS]: filtered });
+  await chrome.storage.sync.set({ [STORAGE_KEYS.PATTERN_PREFS]: filtered });
 }
 
 /**
@@ -593,7 +593,7 @@ function getMatchingPatternTables(url: string, patternPrefs: PatternPreference[]
  * Clears all pattern preferences.
  */
 async function clearAllPatternPreferences(): Promise<void> {
-  await chrome.storage.local.set({ [STORAGE_KEYS.PATTERN_PREFS]: [] });
+  await chrome.storage.sync.set({ [STORAGE_KEYS.PATTERN_PREFS]: [] });
 }
 
 // ===== Pattern Builder UI Functions =====

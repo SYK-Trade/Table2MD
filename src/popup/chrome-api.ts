@@ -55,9 +55,9 @@ export interface ChromeRuntime {
  * Real Chrome API implementation
  */
 class RealChromeStorage implements ChromeStorage {
-  get = chrome.storage.local.get.bind(chrome.storage.local);
-  set = chrome.storage.local.set.bind(chrome.storage.local);
-  remove = chrome.storage.local.remove.bind(chrome.storage.local);
+  get = chrome.storage.sync.get.bind(chrome.storage.sync);
+  set = chrome.storage.sync.set.bind(chrome.storage.sync);
+  remove = chrome.storage.sync.remove.bind(chrome.storage.sync);
 }
 
 class RealChromeTabs implements ChromeTabs {
