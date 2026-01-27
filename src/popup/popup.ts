@@ -1135,9 +1135,10 @@ async function extractTables(): Promise<void> {
     setupSaveDomainButton();
 
     statusDiv.textContent = '';
-    statusDiv.className = 'status success';
+    statusDiv.className = 'status';
     downloadBtn.disabled = false;
     tableList.classList.add('visible');
+    (document.querySelector('.footer') as HTMLElement).classList.add('visible');
 
     renderTableList(tables, tab.id!, savedPreferences);
 
