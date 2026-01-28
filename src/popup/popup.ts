@@ -1109,7 +1109,7 @@ async function extractTables(): Promise<void> {
   const previewDiv = document.getElementById('preview')!;
   const tableList = document.getElementById('tableList')!;
   const selectAllCheckbox = document.getElementById('selectAllCheckbox') as HTMLInputElement;
-  const prefsButtons = document.querySelector('.prefs-buttons')!;
+  const savePreferenceSection = document.getElementById('savePreferenceSection')!;
 
   statusDiv.textContent = 'Extracting tables...';
   statusDiv.className = 'status loading';
@@ -1117,7 +1117,7 @@ async function extractTables(): Promise<void> {
   downloadBtn.disabled = true;
   selectedTables.clear();
   tableList.classList.remove('visible');
-  if (prefsButtons) prefsButtons.classList.remove('visible');
+  savePreferenceSection.classList.remove('visible');
 
   try {
     const { tab, tables } = await loadTableData();
@@ -1131,7 +1131,7 @@ async function extractTables(): Promise<void> {
 
     const { savedPreferences } = await loadSavedPreferences(currentDomain);
 
-    prefsButtons.classList.add('visible');
+    savePreferenceSection.classList.add('visible');
     setupSaveDomainButton();
 
     statusDiv.textContent = '';
@@ -1146,21 +1146,28 @@ async function extractTables(): Promise<void> {
     updateSelectionCounter();
 
     // Initialize pattern builder
-    const patternBuilderContainer = document.getElementById('patternBuilderContainer')!;
-    patternBuilderContainer.classList.add('visible');
     setupPatternBuilder(currentTabUrl);
 
     // Setup pattern builder event listeners
-    document.getElementById('togglePatternBuilder')!.addEventListener('click', () => {
-      const content = document.getElementById('patternBuilderContent')!;
-      const btn = document.getElementById('togglePatternBuilder')!;
-      content.classList.toggle('visible');
-      btn.classList.toggle('expanded');
-    });
+    const togglePatternBtn = document.getElementById('togglePatternBuilder');
+    const patternContent = document.getElementById('patternBuilderContent');
+    const resetBtn = document.getElementById('resetPatternBtn');
+    const saveBtn = document.getElementById('savePatternBtn');
 
-    document.getElementById('resetPatternBtn')!.addEventListener('click', resetPattern);
+    if (togglePatternBtn && patternContent) {
+      togglePatternBtn.addEventListener('click', () => {
+        patternContent.classList.toggle('visible');
+        togglePatternBtn.classList.toggle('expanded');
+      });
+    }
 
-    document.getElementById('savePatternBtn')!.addEventListener('click', saveCurrentPattern);
+    if (resetBtn) {
+      resetBtn.addEventListener('click', resetPattern);
+    }
+
+    if (saveBtn) {
+      saveBtn.addEventListener('click', saveCurrentPattern);
+    }
 
   } catch (error) {
     statusDiv.textContent = 'Error: Please refresh the page and try again.';
