@@ -134,6 +134,8 @@ export class StorageAPI {
   }
 }
 
+import { CONFIG } from './utils.js';
+
 /**
  * Promisified tabs operations
  */
@@ -157,7 +159,7 @@ export class TabsAPI {
   async sendMessage(
     tabId: number,
     message: unknown,
-    timeout = 2000
+    timeout = CONFIG.SEND_MESSAGE_TIMEOUT
   ): Promise<unknown> {
     return new Promise((resolve, reject) => {
       let timer: ReturnType<typeof setTimeout> | undefined;

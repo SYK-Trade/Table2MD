@@ -344,27 +344,6 @@ export function sanitizeFilename(name: string, maxLength = 200): string {
 }
 
 /**
- * Finds the intersection of multiple sets of table IDs.
- * @param sets - Variable number of Sets to intersect
- * @returns Set containing only elements present in all input sets
- */
-export function intersectTableIds(...sets: Set<number>[]): Set<number> {
-  if (sets.length === 0) return new Set();
-  if (sets.length === 1) return new Set(sets[0]);
-
-  const [first, ...rest] = sets;
-  const result = new Set<number>();
-
-  for (const id of first) {
-    if (rest.every(set => set.has(id))) {
-      result.add(id);
-    }
-  }
-
-  return result;
-}
-
-/**
  * Storage key constants
  */
 export const STORAGE_KEYS = {
@@ -381,6 +360,7 @@ export const CONFIG = {
   PING_TIMEOUT: 800,
   INJECTION_DELAY: 300,
   SEND_MESSAGE_TIMEOUT: 2000,
+  FLASH_TIMEOUT: 1000,
   MAX_FILENAME_LENGTH: 200
 } as const;
 

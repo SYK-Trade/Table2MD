@@ -13,7 +13,6 @@ import {
   escapeHtml,
   formatToMarkdown,
   sanitizeFilename,
-  intersectTableIds,
   getMatchingPatternTables,
   type UrlSegment,
   type TableData,
@@ -511,60 +510,6 @@ describe('sanitizeFilename', () => {
 
   it('should handle mixed case', () => {
     expect(sanitizeFilename('MyFile Name')).toBe('MyFile-Name');
-  });
-});
-
-describe('intersectTableIds', () => {
-  it('should return empty set for no arguments', () => {
-    expect(intersectTableIds()).toEqual(new Set());
-  });
-
-  it('should return copy of single set', () => {
-    const set1 = new Set([1, 2, 3]);
-    const result = intersectTableIds(set1);
-    expect(result).toEqual(new Set([1, 2, 3]));
-    expect(result).not.toBe(set1); // Different reference
-  });
-
-  it('should intersect two sets', () => {
-    const set1 = new Set([1, 2, 3, 4]);
-    const set2 = new Set([3, 4, 5, 6]);
-    const result = intersectTableIds(set1, set2);
-    expect(result).toEqual(new Set([3, 4]));
-  });
-
-  it('should intersect three sets', () => {
-    const set1 = new Set([1, 2, 3, 4, 5]);
-    const set2 = new Set([2, 3, 4, 5, 6]);
-    const set3 = new Set([3, 4, 5, 6, 7]);
-    const result = intersectTableIds(set1, set2, set3);
-    expect(result).toEqual(new Set([3, 4, 5]));
-  });
-
-  it('should return empty set when intersection is empty', () => {
-    const set1 = new Set([1, 2, 3]);
-    const set2 = new Set([4, 5, 6]);
-    const result = intersectTableIds(set1, set2);
-    expect(result).toEqual(new Set());
-  });
-
-  it('should handle empty sets', () => {
-    const set1 = new Set([1, 2, 3]);
-    const set2 = new Set<number>();
-    const result = intersectTableIds(set1, set2);
-    expect(result).toEqual(new Set());
-  });
-
-  it('should handle all empty sets', () => {
-    const result = intersectTableIds(new Set(), new Set(), new Set());
-    expect(result).toEqual(new Set());
-  });
-
-  it('should handle sets with duplicate values', () => {
-    const set1 = new Set([1, 2, 3]);
-    const set2 = new Set([1, 2, 3]);
-    const result = intersectTableIds(set1, set2);
-    expect(result).toEqual(new Set([1, 2, 3]));
   });
 });
 

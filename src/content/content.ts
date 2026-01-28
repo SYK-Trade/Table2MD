@@ -117,10 +117,14 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
 
   if (request.action === 'flashTable') {
     (window[NS + 'debouncedFlash'] as (tableId: number) => void)(request.tableId as number);
+    sendResponse({ status: 'ok' });
+    return true;
   }
 
   if (request.action === 'unflashTable') {
     (window[NS + 'debouncedUnflash'] as (tableId: number) => void)(request.tableId as number);
+    sendResponse({ status: 'ok' });
+    return true;
   }
 
   if (request.action === 'clearAllHighlights') {

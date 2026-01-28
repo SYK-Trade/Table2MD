@@ -13,6 +13,7 @@ import {
   buildPatternFromSegments,
   formatToMarkdown,
   sanitizeFilename,
+  getMatchingPatternTables,
   type UrlSegment,
   type PatternPreference,
   type TableData
@@ -28,6 +29,11 @@ let currentTabUrl = '';
 // Highlight failure tracking for error visibility
 let consecutiveHighlightFailures = 0;
 let highlightFailureNotificationShown = false;
+
+// Pattern builder event listener references for cleanup
+let togglePatternBtnHandler: ((e: Event) => void) | null = null;
+let resetPatternBtnHandler: ((e: Event) => void) | null = null;
+let savePatternBtnHandler: ((e: Event) => void) | null = null;
 
 /**
  * Toast notification types
@@ -326,22 +332,6 @@ async function deletePatternPreferences(pattern: string): Promise<void> {
   const allPrefs = await loadAllPatternPreferences();
   const filtered = allPrefs.filter(p => p.pattern !== pattern);
   await chrome.storage.sync.set({ [STORAGE_KEYS.PATTERN_PREFS]: filtered });
-}
-
-/**
- * Gets matching table IDs from pattern preferences based on URL.
- * @param url - The current URL
- * @param patternPrefs - Array of pattern preferences
- * @returns Set of table IDs that match the URL via patterns
- */
-function getMatchingPatternTables(url: string, patternPrefs: PatternPreference[]): Set<number> {
-  const matchedIds = new Set<number>();
-  for (const pref of patternPrefs) {
-    if (urlMatchesPattern(url, pref.pattern)) {
-      pref.tables.forEach(id => matchedIds.add(id));
-    }
-  }
-  return matchedIds;
 }
 
 /**
@@ -772,7 +762,7 @@ function createTablePreviewElement(table: TableData, tabId: number, savedPrefere
   });
 
   tableDiv.addEventListener('mouseenter', () => {
-    sendMessageToTab(tabId, { action: 'flashTable', tableId: table.id })
+    sendMessageToTab(tabId, { action: 'flashTable', tableId: table.id }, CONFIG.FLASH_TIMEOUT)
       .catch(() => {
         consecutiveHighlightFailures++;
         if (consecutiveHighlightFailures >= 3 && !highlightFailureNotificationShown) {
@@ -783,7 +773,7 @@ function createTablePreviewElement(table: TableData, tabId: number, savedPrefere
   });
 
   tableDiv.addEventListener('mouseleave', () => {
-    sendMessageToTab(tabId, { action: 'unflashTable', tableId: table.id })
+    sendMessageToTab(tabId, { action: 'unflashTable', tableId: table.id }, CONFIG.FLASH_TIMEOUT)
       .catch(() => {
         consecutiveHighlightFailures++;
         if (consecutiveHighlightFailures >= 3 && !highlightFailureNotificationShown) {
@@ -891,19 +881,34 @@ async function extractTables(): Promise<void> {
     const resetBtn = document.getElementById('resetPatternBtn');
     const saveBtn = document.getElementById('savePatternBtn');
 
+    // Remove old event listeners if they exist
+    if (togglePatternBtn && togglePatternBtnHandler) {
+      togglePatternBtn.removeEventListener('click', togglePatternBtnHandler);
+    }
+    if (resetBtn && resetPatternBtnHandler) {
+      resetBtn.removeEventListener('click', resetPatternBtnHandler);
+    }
+    if (saveBtn && savePatternBtnHandler) {
+      saveBtn.removeEventListener('click', savePatternBtnHandler);
+    }
+
+    // Create new handler functions
     if (togglePatternBtn && patternContent) {
-      togglePatternBtn.addEventListener('click', () => {
+      togglePatternBtnHandler = () => {
         patternContent.classList.toggle('visible');
         togglePatternBtn.classList.toggle('expanded');
-      });
+      };
+      togglePatternBtn.addEventListener('click', togglePatternBtnHandler);
     }
 
     if (resetBtn) {
-      resetBtn.addEventListener('click', resetPattern);
+      resetPatternBtnHandler = () => resetPattern();
+      resetBtn.addEventListener('click', resetPatternBtnHandler);
     }
 
     if (saveBtn) {
-      saveBtn.addEventListener('click', saveCurrentPattern);
+      savePatternBtnHandler = () => saveCurrentPattern();
+      saveBtn.addEventListener('click', savePatternBtnHandler);
     }
 
   } catch (error) {
