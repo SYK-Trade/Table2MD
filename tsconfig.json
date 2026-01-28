@@ -18,5 +18,5 @@
     "outDir": "./extension"
   },
   "include": ["src/**/*", "tests/**/*"],
-  "exclude": ["node_modules", "extension"]
+  "exclude": ["node_modules", "extension", "tests/performance"]
 }

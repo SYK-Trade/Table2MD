@@ -3,15 +3,20 @@
  * Handles table extraction, preferences, and download functionality.
  */
 
-import { CONFIG } from './utils.js';
-
-// Storage key constants
-const STORAGE_KEYS = {
-  PREFS: (domain: string) => `prefs_${domain}`,
-  PREFS_ENABLED: (domain: string) => `prefsEnabled_${domain}`,
-  PREFS_PREFIX: 'prefs_',
-  PATTERN_PREFS: 'patternPrefs'
-} as const;
+import {
+  CONFIG,
+  STORAGE_KEYS,
+  extractDomain,
+  isValidTabUrl,
+  urlMatchesPattern,
+  parseUrlIntoSegments,
+  buildPatternFromSegments,
+  formatToMarkdown,
+  sanitizeFilename,
+  type UrlSegment,
+  type PatternPreference,
+  type TableData
+} from './utils.js';
 
 // Global state
 let extractedTables: TableData[] = [];
@@ -20,38 +25,40 @@ let selectedTables = new Set<number>();
 let currentDomain = '';
 let currentTabUrl = '';
 
-/**
- * Table data structure
- */
-interface TableData {
-  id: number;
-  heading: string;
-  data: string[][];
-}
-
-/**
- * URL segment type classification
- */
-interface UrlSegment {
-  text: string;
-  type: 'protocol' | 'host' | 'path' | 'query';
-}
-
-/**
- * Pattern preference structure
- */
-interface PatternPreference {
-  id: string;
-  pattern: string;
-  domain: string;
-  createdAt: number;
-  tables: number[];
-}
+// Highlight failure tracking for error visibility
+let consecutiveHighlightFailures = 0;
+let highlightFailureNotificationShown = false;
 
 /**
  * Toast notification types
  */
 type ToastType = 'info' | 'success' | 'warning' | 'error';
+
+/**
+ * Safely gets a DOM element by ID, throwing a descriptive error if not found.
+ * @param id - The element ID to retrieve
+ * @returns The DOM element
+ * @throws Error if the element is not found
+ */
+function getElementById(id: string): HTMLElement {
+  const el = document.getElementById(id);
+  if (!el) {
+    throw new Error(`Required element #${id} not found in DOM`);
+  }
+  return el;
+}
+
+/**
+ * Type-safe helper for getting specific element types.
+ * @template T - The expected element type
+ * @param id - The element ID to retrieve
+ * @returns The typed DOM element
+ * @throws Error if the element is not found
+ */
+function getElementByIdTyped<T extends HTMLElement>(id: string): T {
+  const el = getElementById(id);
+  return el as T;
+}
 
 /**
  * Shows a toast notification to the user.
@@ -111,10 +118,10 @@ function showNotification(message: string, type: ToastType = 'info', duration = 
  */
 function showConfirmDialog(message: string): Promise<boolean> {
   return new Promise((resolve) => {
-    const dialog = document.getElementById('confirmDialog')!;
-    const messageEl = document.getElementById('confirmMessage')!;
-    const okBtn = document.getElementById('confirmOk')!;
-    const cancelBtn = document.getElementById('confirmCancel')!;
+    const dialog = getElementById('confirmDialog');
+    const messageEl = getElementById('confirmMessage');
+    const okBtn = getElementByIdTyped<HTMLButtonElement>('confirmOk');
+    const cancelBtn = getElementByIdTyped<HTMLButtonElement>('confirmCancel');
 
     messageEl.textContent = message;
     dialog.classList.add('visible');
@@ -146,35 +153,6 @@ function showConfirmDialog(message: string): Promise<boolean> {
     cancelBtn.addEventListener('click', onCancel);
     dialog.addEventListener('click', onBackdrop);
   });
-}
-
-/**
- * Extracts the domain from a URL string.
- * @param url - The URL to extract the domain from
- * @returns The hostname, or empty string if the URL is invalid
- */
-function extractDomain(url: string): string {
-  if (!url || !/^https?:\/\//i.test(url)) {
-    return '';
-  }
-
-  try {
-    const urlObj = new URL(url);
-    return urlObj.hostname;
-  } catch {
-    return '';
-  }
-}
-
-/**
- * Validates if a URL can be used for table extraction.
- * @param url - The URL to validate
- * @returns true if the URL is valid for table extraction
- */
-function isValidTabUrl(url: string | undefined): boolean {
-  if (!url) return false;
-  const invalidPrefixes = ['chrome://', 'chrome-extension://', 'edge://', 'about:'];
-  return !invalidPrefixes.some(prefix => url.toLowerCase().startsWith(prefix));
 }
 
 /**
@@ -302,229 +280,6 @@ async function loadPrefsEnabled(domain: string): Promise<boolean> {
 // ===== URL Pattern Preference Functions =====
 
 /**
- * Parses a URL into clickable segments.
- * @param url - The URL to parse
- * @returns Array of URL segments with type information
- */
-function parseUrlIntoSegments(url: string): UrlSegment[] {
-  // Type checking: ensure url is a string
-  if (typeof url !== 'string') {
-    console.warn('parseUrlIntoSegments: url must be a string, got', typeof url);
-    return [];
-  }
-
-  // Handle empty or falsy URLs
-  if (!url || url.trim() === '') {
-    console.warn('parseUrlIntoSegments: url is empty or whitespace');
-    return [];
-  }
-
-  let urlObj: URL;
-  try {
-    urlObj = new URL(url);
-  } catch {
-    console.warn('parseUrlIntoSegments: invalid URL format:', url);
-    return [];
-  }
-
-  const segments: UrlSegment[] = [];
-
-  segments.push({ text: urlObj.protocol + '//', type: 'protocol' });
-
-  const hostParts = urlObj.hostname.split('.').filter(Boolean);
-  if (hostParts.length <= 1) {
-    segments.push({ text: `${urlObj.hostname}/`, type: 'host' });
-  } else if (hostParts.length === 2) {
-    segments.push({ text: `${urlObj.hostname}/`, type: 'host' });
-  } else {
-    const mainDomain = hostParts.slice(-2).join('.');
-    hostParts.slice(0, -2).forEach(part => {
-      segments.push({ text: `${part}.`, type: 'host' });
-    });
-    segments.push({ text: `${mainDomain}/`, type: 'host' });
-  }
-
-  const pathParts = urlObj.pathname.split('/').filter(p => p);
-  pathParts.forEach(part => {
-    segments.push({ text: part + '/', type: 'path' });
-  });
-
-  if (urlObj.search) {
-    segments.push({ text: urlObj.search, type: 'query' });
-  }
-
-  if (urlObj.hash) {
-    segments.push({ text: urlObj.hash, type: 'query' });
-  }
-
-  return segments;
-}
-
-/**
- * Builds a pattern string from segments with wildcards.
- * @param segments - Array of URL segments
- * @param wildcardIndices - Set of indices to replace with wildcards
- * @returns The pattern string with wildcards
- */
-function buildPatternFromSegments(segments: UrlSegment[], wildcardIndices: Set<number>): string {
-  if (segments.length === 0) return '';
-
-  const allWildcards = segments.every((_, idx) => wildcardIndices.has(idx));
-  if (allWildcards) return '*';
-
-  return segments.map((seg, idx) => {
-    if (!wildcardIndices.has(idx)) {
-      return seg.text;
-    }
-
-    const isLast = idx === segments.length - 1;
-
-    if (seg.type === 'protocol') {
-      return isLast ? '*' : '*/';
-    }
-
-    if (seg.text.endsWith('/') && !isLast) {
-      return '*/';
-    }
-
-    if (seg.text.endsWith('.') && !isLast) {
-      return '*.';
-    }
-
-    return '*';
-  }).join('');
-}
-
-/**
- * Tests if a URL matches a pattern with wildcard support.
- * @param url - The URL to test
- * @param pattern - The pattern to match against
- * @returns true if the URL matches the pattern
- */
-function urlMatchesPattern(url: string, pattern: string): boolean {
-  if (!pattern) return false;
-
-  let urlObj: URL;
-  try {
-    urlObj = new URL(url);
-  } catch {
-    return false;
-  }
-
-  const protocolRegex = /^([^:/?#]+):\/\//;
-  const patternProtocolMatch = pattern.match(protocolRegex);
-  const urlProtocolMatch = url.match(protocolRegex);
-
-  const patternProtocol = (patternProtocolMatch && patternProtocolMatch[1]) || null;
-  const urlProtocol = (urlProtocolMatch && urlProtocolMatch[1]) || null;
-  const patternRest = patternProtocolMatch ? pattern.slice(patternProtocolMatch[0].length) : pattern;
-  const urlRestRaw = urlProtocolMatch ? url.slice(urlProtocolMatch[0].length) : url;
-
-  if (patternProtocol) {
-    if (!urlProtocol) return false;
-    const normalizedPatternProtocol = patternProtocol.toLowerCase();
-    const normalizedUrlProtocol = urlProtocol.toLowerCase();
-
-    if (normalizedPatternProtocol !== '*') {
-      if (normalizedPatternProtocol === 'http' || normalizedPatternProtocol === 'https') {
-        if (normalizedUrlProtocol !== 'http' && normalizedUrlProtocol !== 'https') {
-          return false;
-        }
-      } else if (normalizedPatternProtocol !== normalizedUrlProtocol) {
-        return false;
-      }
-    }
-  }
-
-  const hostOnlyPattern = !/[/?#]/.test(patternRest);
-
-  const greedyTrailingWildcard = patternRest.endsWith('/*');
-
-  const isIpHost = /^(?:\d{1,3}\.){3}\d{1,3}$/.test(urlObj.hostname);
-  if (greedyTrailingWildcard && isIpHost && urlObj.pathname === '/' && !urlObj.search && !urlObj.hash) {
-    return false;
-  }
-
-  const patternToRegex = (value: string): RegExp => {
-    let regex = '';
-    let inQuery = false;
-    let inFragment = false;
-    let inHost = true;
-
-    for (let i = 0; i < value.length; i += 1) {
-      const char = value[i];
-      const nextChar = value[i + 1];
-
-      if (char === '/') {
-        inHost = false;
-        regex += '/';
-        continue;
-      }
-
-      if (char === '?') {
-        inQuery = true;
-        inHost = false;
-        regex += '\\?';
-        continue;
-      }
-
-      if (char === '#') {
-        inFragment = true;
-        inHost = false;
-        regex += '#';
-        continue;
-      }
-
-      if (char === '*' && nextChar === '**') {
-        regex += '.*';
-        i += 1;
-        continue;
-      }
-
-      if (char === '*') {
-        const isLast = i === value.length - 1;
-
-        if (inHost && nextChar === '.') {
-          regex += '(?:[^/]*\\.)?';
-          i += 1;
-          continue;
-        }
-
-        if (inQuery && !inFragment) {
-          regex += '[^&]*';
-        } else if (isLast && greedyTrailingWildcard) {
-          regex += '.*';
-        } else if (inHost) {
-          regex += '[^/]*';
-        } else {
-          regex += '[^/]+';
-        }
-        continue;
-      }
-
-      if (/[.+^${}()|[\]\\]/.test(char)) {
-        regex += `\\${char}`;
-      } else {
-        regex += char;
-      }
-    }
-
-    return new RegExp(`^${regex}$`);
-  };
-
-  const regex = patternToRegex(patternRest);
-
-  if (hostOnlyPattern) {
-    return regex.test(urlObj.host);
-  }
-
-  const normalizedRest = `${urlObj.host}${urlObj.pathname}${urlObj.search}${urlObj.hash}`;
-  if (regex.test(urlRestRaw)) return true;
-  if (urlRestRaw !== normalizedRest && regex.test(normalizedRest)) return true;
-  return false;
-}
-
-/**
  * Loads all pattern preferences.
  * @returns Array of pattern preferences
  */
@@ -626,7 +381,7 @@ function setupPatternBuilder(currentUrl: string): void {
  * Renders clickable URL segments.
  */
 function renderUrlSegments(): void {
-  const container = document.getElementById('urlSegments')!;
+  const container = getElementById('urlSegments');
   container.innerHTML = '';
 
   currentUrlSegments.forEach((segment, index) => {
@@ -656,7 +411,7 @@ function renderUrlSegments(): void {
  * Updates pattern preview.
  */
 function updatePatternDisplay(): void {
-  const display = document.getElementById('patternDisplay')!;
+  const display = getElementById('patternDisplay');
   const pattern = buildPatternFromSegments(currentUrlSegments, wildcardSegments);
   display.textContent = pattern || currentUrlSegments.map(s => s.text).join('');
 }
@@ -689,7 +444,7 @@ async function saveCurrentPattern(): Promise<void> {
  * Shows the preferences panel.
  */
 function showPreferencesPanel(): void {
-  const panel = document.getElementById('preferencesPanel')!;
+  const panel = getElementById('preferencesPanel');
   panel.classList.add('visible');
   loadPreferencesList();
 }
@@ -698,7 +453,7 @@ function showPreferencesPanel(): void {
  * Hides the preferences panel.
  */
 function hidePreferencesPanel(): void {
-  const panel = document.getElementById('preferencesPanel')!;
+  const panel = getElementById('preferencesPanel');
   panel.classList.remove('visible');
 }
 
@@ -706,8 +461,8 @@ function hidePreferencesPanel(): void {
  * Loads and displays preferences in the preferences panel.
  */
 async function loadPreferencesList(): Promise<void> {
-  const domainList = document.getElementById('domainPrefsList')!;
-  const patternList = document.getElementById('patternPrefsList')!;
+  const domainList = getElementById('domainPrefsList');
+  const patternList = getElementById('patternPrefsList');
 
   const [domainPrefs, patternPrefs] = await Promise.all([
     getAllPreferences(),
@@ -867,36 +622,6 @@ async function ensureContentScript(tabId: number): Promise<boolean> {
 }
 
 /**
- * Formats an array of tables into Markdown format.
- * @param tables - Array of table data objects
- * @returns Markdown formatted string
- */
-function formatToMarkdown(tables: TableData[]): string {
-  let markdown = '';
-
-  tables.forEach((table, index) => {
-    if (index > 0) {
-      markdown += '\n\n';
-    }
-
-    markdown += `## ${table.heading}\n\n`;
-
-    if (table.data.length > 0) {
-      const headerRow = table.data[0].map(cell => String(cell).trim());
-      markdown += `| ${headerRow.join(' | ')} |\n`;
-      markdown += `| ${headerRow.map(() => '---').join(' | ')} |\n`;
-
-      for (let i = 1; i < table.data.length; i++) {
-        const row = table.data[i].map(cell => String(cell).trim());
-        markdown += `| ${row.join(' | ')} |\n`;
-      }
-    }
-  });
-
-  return markdown;
-}
-
-/**
  * Downloads the selected tables as a Markdown file.
  */
 function downloadMarkdown(): void {
@@ -909,7 +634,7 @@ function downloadMarkdown(): void {
   const blob = new Blob([markdown], { type: 'text/markdown' });
   const url = URL.createObjectURL(blob);
 
-  const sanitizedName = pageTitle.replace(/[<>:"/\\|?*]/g, '-').replace(/\s+/g, '-').replace(/-+/g, '-').slice(0, CONFIG.MAX_FILENAME_LENGTH);
+  const sanitizedName = sanitizeFilename(pageTitle, CONFIG.MAX_FILENAME_LENGTH);
 
   const a = document.createElement('a');
   a.href = url;
@@ -1048,12 +773,24 @@ function createTablePreviewElement(table: TableData, tabId: number, savedPrefere
 
   tableDiv.addEventListener('mouseenter', () => {
     sendMessageToTab(tabId, { action: 'flashTable', tableId: table.id })
-      .catch(err => console.debug('Flash failed (non-critical):', (err as Error).message));
+      .catch(() => {
+        consecutiveHighlightFailures++;
+        if (consecutiveHighlightFailures >= 3 && !highlightFailureNotificationShown) {
+          showNotification('Table highlighting is not working. Try refreshing the page.', 'warning', 5000);
+          highlightFailureNotificationShown = true;
+        }
+      });
   });
 
   tableDiv.addEventListener('mouseleave', () => {
     sendMessageToTab(tabId, { action: 'unflashTable', tableId: table.id })
-      .catch(err => console.debug('Unflash failed (non-critical):', (err as Error).message));
+      .catch(() => {
+        consecutiveHighlightFailures++;
+        if (consecutiveHighlightFailures >= 3 && !highlightFailureNotificationShown) {
+          showNotification('Table highlighting is not working. Try refreshing the page.', 'warning', 5000);
+          highlightFailureNotificationShown = true;
+        }
+      });
   });
 
   return { tableDiv, checkbox };
@@ -1063,7 +800,7 @@ function createTablePreviewElement(table: TableData, tabId: number, savedPrefere
  * Sets up the save domain button.
  */
 function setupSaveDomainButton(): void {
-  const btn = document.getElementById('saveDomainBtn')!;
+  const btn = getElementByIdTyped<HTMLButtonElement>('saveDomainBtn');
   btn.addEventListener('click', async () => {
     if (currentDomain) {
       await savePrefsEnabled(currentDomain, true);
@@ -1083,7 +820,7 @@ function setupSaveDomainButton(): void {
  * @param savedPreferences - Set of saved table IDs
  */
 function renderTableList(tables: TableData[], tabId: number, savedPreferences: Set<number> | null): void {
-  const previewDiv = document.getElementById('preview')!;
+  const previewDiv = getElementById('preview');
   previewDiv.innerHTML = '';
 
   tables.forEach((table) => {
@@ -1104,12 +841,12 @@ function renderTableList(tables: TableData[], tabId: number, savedPreferences: S
  * Extracts tables from the current page.
  */
 async function extractTables(): Promise<void> {
-  const statusDiv = document.getElementById('status')!;
-  const downloadBtn = document.getElementById('downloadBtn') as HTMLButtonElement;
-  const previewDiv = document.getElementById('preview')!;
-  const tableList = document.getElementById('tableList')!;
-  const selectAllCheckbox = document.getElementById('selectAllCheckbox') as HTMLInputElement;
-  const savePreferenceSection = document.getElementById('savePreferenceSection')!;
+  const statusDiv = getElementById('status');
+  const downloadBtn = getElementByIdTyped<HTMLButtonElement>('downloadBtn');
+  const previewDiv = getElementById('preview');
+  const tableList = getElementById('tableList');
+  const selectAllCheckbox = getElementByIdTyped<HTMLInputElement>('selectAllCheckbox');
+  const savePreferenceSection = getElementById('savePreferenceSection');
 
   statusDiv.textContent = 'Extracting tables...';
   statusDiv.className = 'status loading';
@@ -1196,7 +933,7 @@ function updateSelectAllCheckbox(): void {
  * Updates the selection counter display.
  */
 function updateSelectionCounter(): void {
-  const counter = document.getElementById('selectionCounter')!;
+  const counter = getElementById('selectionCounter');
   const count = selectedTables.size;
   const total = extractedTables.length;
   counter.textContent = `tables selected: ${count}/${total}`;
@@ -1208,9 +945,9 @@ function updateSelectionCounter(): void {
 document.addEventListener('DOMContentLoaded', async () => {
   await extractTables();
 
-  document.getElementById('downloadBtn')!.addEventListener('click', downloadMarkdown);
+  getElementByIdTyped<HTMLButtonElement>('downloadBtn').addEventListener('click', downloadMarkdown);
 
-  document.getElementById('selectAllCheckbox')!.addEventListener('change', (e) => {
+  getElementByIdTyped<HTMLInputElement>('selectAllCheckbox').addEventListener('change', (e) => {
     const checkboxes = document.querySelectorAll('.table-checkbox');
     const checked = (e.currentTarget as HTMLInputElement).checked;
 
@@ -1228,17 +965,17 @@ document.addEventListener('DOMContentLoaded', async () => {
     updateSelectionCounter();
   });
 
-  document.getElementById('managePrefsBtn')!.addEventListener('click', showPreferencesPanel);
+  getElementById('managePrefsBtn').addEventListener('click', showPreferencesPanel);
 
-  document.getElementById('closePrefsBtn')!.addEventListener('click', hidePreferencesPanel);
+  getElementById('closePrefsBtn').addEventListener('click', hidePreferencesPanel);
 
-  document.getElementById('preferencesPanel')!.addEventListener('click', (e) => {
+  getElementById('preferencesPanel').addEventListener('click', (e) => {
     if (e.target === e.currentTarget) {
       hidePreferencesPanel();
     }
   });
 
-  document.getElementById('clearAllPrefsBtn')!.addEventListener('click', async () => {
+  getElementById('clearAllPrefsBtn').addEventListener('click', async () => {
     const confirmed = await showConfirmDialog('Clear all saved preferences?');
     if (confirmed) {
       await clearAllPreferences();
@@ -1248,29 +985,35 @@ document.addEventListener('DOMContentLoaded', async () => {
   });
 
   // Tab switching for preferences panel
-  document.getElementById('domainPrefsTab')!.addEventListener('click', () => {
-    document.getElementById('domainPrefsTab')!.classList.add('active');
-    document.getElementById('patternPrefsTab')!.classList.remove('active');
-    (document.getElementById('domainPrefsList') as HTMLElement).style.display = 'block';
-    (document.getElementById('patternPrefsList') as HTMLElement).style.display = 'none';
+  getElementById('domainPrefsTab').addEventListener('click', () => {
+    getElementById('domainPrefsTab').classList.add('active');
+    getElementById('patternPrefsTab').classList.remove('active');
+    getElementById('domainPrefsList').style.display = 'block';
+    getElementById('patternPrefsList').style.display = 'none';
   });
 
-  document.getElementById('patternPrefsTab')!.addEventListener('click', () => {
-    document.getElementById('patternPrefsTab')!.classList.add('active');
-    document.getElementById('domainPrefsTab')!.classList.remove('active');
-    (document.getElementById('patternPrefsList') as HTMLElement).style.display = 'block';
-    (document.getElementById('domainPrefsList') as HTMLElement).style.display = 'none';
+  getElementById('patternPrefsTab').addEventListener('click', () => {
+    getElementById('patternPrefsTab').classList.add('active');
+    getElementById('domainPrefsTab').classList.remove('active');
+    getElementById('patternPrefsList').style.display = 'block';
+    getElementById('domainPrefsList').style.display = 'none';
   });
 
-  window.addEventListener('unload', async () => {
-    try {
-      const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-      if (tab && tab.id && isValidTabUrl(tab.url)) {
-        await sendMessageToTab(tab.id, { action: 'clearAllHighlights' })
-          .catch(err => console.debug('Clear highlights failed (non-critical):', (err as Error).message));
+  // Use beforeunload for cleanup - it's more reliable than unload for async-unfriendly operations
+  // Note: This is a best-effort cleanup. The popup lifecycle is short, and highlights
+  // will naturally clear when the user navigates away or interacts with the page.
+  window.addEventListener('beforeunload', () => {
+    // Synchronously send message without waiting for response
+    // Chrome will clean up the message channel when popup closes
+    chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
+      if (tabs[0]?.id && tabs[0].url && isValidTabUrl(tabs[0].url)) {
+        chrome.tabs.sendMessage(tabs[0].id, { action: 'clearAllHighlights' }, () => {
+          // Suppress errors about closed message channel
+          if (chrome.runtime.lastError) {
+            // Ignore - popup is closing anyway
+          }
+        });
       }
-    } catch (err) {
-      console.debug('Unload handler error:', (err as Error).message);
-    }
+    });
   });
 });

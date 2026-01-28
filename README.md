@@ -23,11 +23,25 @@
 
 ## Installation
 
+### From Source
+
 1. Clone or download this repository
-2. Open Google Chrome or any Chromium-based browser (Edge, Brave, etc.)
-3. Navigate to `chrome://extensions/`
-4. Enable **Developer mode** using the toggle in the top-right corner
-5. Click **Load unpacked** and select the `extension/` directory
+2. Install dependencies:
+   ```bash
+   npm install
+   ```
+3. Build the extension:
+   ```bash
+   npm run build
+   ```
+4. Open Google Chrome or any Chromium-based browser (Edge, Brave, etc.)
+5. Navigate to `chrome://extensions/`
+6. Enable **Developer mode** using the toggle in the top-right corner
+7. Click **Load unpacked** and select the `extension/` directory
+
+### For Development
+
+Run `npm run dev` to automatically rebuild the extension when you make changes to the source files. After making changes, click the refresh button on the extension card in `chrome://extensions/`.
 
 
 ## Usage
@@ -41,6 +55,7 @@
 
 ## Technical Details
 
-- **Language**: Vanilla JavaScript (ES6+), HTML5, CSS3
+- **Language**: TypeScript (source), compiled to JavaScript for the browser
+- **Build Tool**: esbuild for fast TypeScript compilation
 - **API**: Uses Chrome Extension Manifest V3 APIs (`chrome.scripting`, `chrome.storage`, `chrome.tabs`)
-- **No Dependencies**: Built without external libraries or frameworks for maximum performance and security
+- **Dependencies**: esbuild (build tool only), TypeScript (type checking)
