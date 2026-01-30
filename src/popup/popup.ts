@@ -1021,7 +1021,6 @@ async function extractTables(): Promise<void> {
   copyBtn.disabled = true;
   selectedTables.clear();
   tableList.classList.remove('visible');
-  savePreferenceSection.classList.remove('visible');
 
   try {
     const { tab, tables } = await loadTableData();
@@ -1034,9 +1033,6 @@ async function extractTables(): Promise<void> {
     }
 
     const { savedPreferences } = await loadSavedPreferences(currentDomain);
-
-    savePreferenceSection.classList.add('visible');
-    setupSaveDomainButton();
 
     statusDiv.textContent = '';
     statusDiv.className = 'status';
@@ -1133,6 +1129,16 @@ function updateSelectionCounter(): void {
  * DOM content loaded event handler.
  */
 document.addEventListener('DOMContentLoaded', async () => {
+  // Setup save domain button once (before extractTables)
+  setupSaveDomainButton();
+
+  // Setup clickable heading for save preference section
+  const savePrefHeading = getElementById('savePrefHeading');
+  savePrefHeading.addEventListener('click', () => {
+    const savePreferenceSection = getElementById('savePreferenceSection');
+    savePreferenceSection.classList.toggle('visible');
+  });
+
   await extractTables();
 
   // Copy button toggle handler

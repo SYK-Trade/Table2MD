@@ -28,8 +28,14 @@
       </div>
 
       <div id="savePreferenceSection" class="save-preference-section">
-        <h3 class="section-heading">Save selection for</h3>
-        <div class="pref-buttons-row">
+        <h3 id="savePrefHeading" class="section-heading clickable">
+          Save selection for
+          <svg class="heading-chevron" width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
+            <path d="M7 10l5 5 5-5z"/>
+          </svg>
+        </h3>
+        <div class="save-pref-content">
+          <div class="pref-buttons-row">
           <button id="saveDomainBtn" class="secondary-btn-half">This domain</button>
           <button id="togglePatternBuilder" class="secondary-btn-half toggle-pattern-btn">
             Custom URL pattern
@@ -54,6 +60,7 @@
             <button id="resetPatternBtn" class="secondary-btn">Reset</button>
             <button id="savePatternBtn" class="primary-btn-small">Save Pattern</button>
           </div>
+        </div>
         </div>
       </div>
 
