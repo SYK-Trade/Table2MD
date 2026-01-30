@@ -14,6 +14,10 @@ import {
   formatToMarkdown,
   sanitizeFilename,
   getMatchingPatternTables,
+  formatToCSV,
+  calculateDataSize,
+  formatFileSize,
+  type CopyFormat,
   type UrlSegment,
   type TableData,
   type PatternPreference,
@@ -595,5 +599,156 @@ describe('getMatchingPatternTables', () => {
     }];
     const result = getMatchingPatternTables('https://example.com/path', prefs);
     expect(result).toEqual(new Set());
+  });
+});
+
+describe('formatToCSV', () => {
+  it('should format a simple table to CSV', () => {
+    const tables: TableData[] = [
+      { id: 0, heading: 'Test', data: [['Name', 'Age'], ['Alice', '30'], ['Bob', '25']] }
+    ];
+    const result = formatToCSV(tables);
+    expect(result).toHaveLength(1);
+    expect(result[0]).toBe('Name,Age\nAlice,30\nBob,25');
+  });
+
+  it('should escape cells containing commas', () => {
+    const tables: TableData[] = [
+      { id: 0, heading: 'Test', data: [['Name', 'Location'], ['Alice', 'New York, NY']] }
+    ];
+    const result = formatToCSV(tables);
+    expect(result[0]).toBe('Name,Location\nAlice,"New York, NY"');
+  });
+
+  it('should escape double quotes by doubling them', () => {
+    const tables: TableData[] = [
+      { id: 0, heading: 'Test', data: [['Quote'], ['She said "hello"']] }
+    ];
+    const result = formatToCSV(tables);
+    expect(result[0]).toBe('Quote\n"She said ""hello"""');
+  });
+
+  it('should escape cells containing newlines', () => {
+    const tables: TableData[] = [
+      { id: 0, heading: 'Test', data: [['Text'], ['Line 1\nLine 2']] }
+    ];
+    const result = formatToCSV(tables);
+    expect(result[0]).toBe('Text\n"Line 1\nLine 2"');
+  });
+
+  it('should return multiple CSV strings for multiple tables', () => {
+    const tables: TableData[] = [
+      { id: 0, heading: 'T1', data: [['A'], ['1']] },
+      { id: 1, heading: 'T2', data: [['B'], ['2']] }
+    ];
+    const result = formatToCSV(tables);
+    expect(result).toHaveLength(2);
+    expect(result[0]).toBe('A\n1');
+    expect(result[1]).toBe('B\n2');
+  });
+
+  it('should trim whitespace from cells', () => {
+    const tables: TableData[] = [
+      { id: 0, heading: 'Test', data: [['  A  ', '  B  '], ['  C  ', '  D  ']] }
+    ];
+    const result = formatToCSV(tables);
+    expect(result[0]).toBe('A,B\nC,D');
+  });
+
+  it('should handle empty cells', () => {
+    const tables: TableData[] = [
+      { id: 0, heading: 'Test', data: [['A', 'B', 'C'], ['1', '', '3'], ['', '2', '']] }
+    ];
+    const result = formatToCSV(tables);
+    expect(result[0]).toBe('A,B,C\n1,,3\n,2,');
+  });
+
+  it('should handle table with only header row', () => {
+    const tables: TableData[] = [
+      { id: 0, heading: 'Header Only', data: [['Col1', 'Col2', 'Col3']] }
+    ];
+    const result = formatToCSV(tables);
+    expect(result[0]).toBe('Col1,Col2,Col3');
+  });
+
+  it('should handle empty table data', () => {
+    const tables: TableData[] = [{
+      id: 0,
+      heading: 'Empty Table',
+      data: []
+    }];
+    const result = formatToCSV(tables);
+    expect(result[0]).toBe('');
+  });
+});
+
+describe('calculateDataSize', () => {
+  it('should calculate size of a simple string', () => {
+    const size = calculateDataSize('Hello, world!');
+    // Size should be reasonable (around 13 bytes for the string content)
+    expect(size).toBeGreaterThan(0);
+    expect(size).toBeLessThan(100);
+  });
+
+  it('should calculate size of string with unicode characters', () => {
+    const size = calculateDataSize('Hello 世界 🌍');
+    expect(size).toBeGreaterThan(0);
+    // Unicode characters take more bytes
+    expect(size).toBeGreaterThan(10);
+  });
+
+  it('should calculate total size of string array', () => {
+    const size = calculateDataSize(['Hello', 'world', 'test']);
+    expect(size).toBeGreaterThan(0);
+    // Should be roughly the sum of individual strings
+    const individualSum = calculateDataSize('Hello') + calculateDataSize('world') + calculateDataSize('test');
+    expect(size).toBeCloseTo(individualSum, 0);
+  });
+
+  it('should handle empty string', () => {
+    const size = calculateDataSize('');
+    expect(size).toBe(0);
+  });
+
+  it('should handle empty array', () => {
+    const size = calculateDataSize([]);
+    expect(size).toBe(0);
+  });
+
+  it('should handle array with empty strings', () => {
+    const size = calculateDataSize(['', '', '']);
+    expect(size).toBe(0);
+  });
+});
+
+describe('formatFileSize', () => {
+  it('should format bytes', () => {
+    expect(formatFileSize(0)).toBe('0 bytes');
+    expect(formatFileSize(500)).toBe('500 bytes');
+    expect(formatFileSize(999)).toBe('999 bytes');
+  });
+
+  it('should format kilobytes', () => {
+    expect(formatFileSize(1024)).toBe('1.0 KB');
+    expect(formatFileSize(2048)).toBe('2.0 KB');
+    expect(formatFileSize(1536)).toBe('1.5 KB');
+    expect(formatFileSize(1024 * 1024 - 1)).toBe('1024.0 KB');
+  });
+
+  it('should format megabytes', () => {
+    expect(formatFileSize(1024 * 1024)).toBe('1.0 MB');
+    expect(formatFileSize(2 * 1024 * 1024)).toBe('2.0 MB');
+    expect(formatFileSize(2.5 * 1024 * 1024)).toBe('2.5 MB');
+  });
+
+  it('should handle large values', () => {
+    expect(formatFileSize(10 * 1024 * 1024)).toBe('10.0 MB');
+    expect(formatFileSize(100 * 1024 * 1024)).toBe('100.0 MB');
+  });
+
+  it('should handle decimal precision correctly', () => {
+    expect(formatFileSize(1536)).toBe('1.5 KB');
+    expect(formatFileSize(2560)).toBe('2.5 KB');
+    expect(formatFileSize(5120)).toBe('5.0 KB');
   });
 });

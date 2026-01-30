@@ -330,6 +330,61 @@ export function formatToMarkdown(tables: TableData[]): string {
 }
 
 /**
+ * Copy format type
+ */
+export type CopyFormat = 'markdown' | 'csv';
+
+/**
+ * Formats an array of tables to CSV format (one string per table).
+ * @param tables - Array of table data objects
+ * @returns Array of CSV formatted strings (one per table)
+ */
+export function formatToCSV(tables: TableData[]): string[] {
+  return tables.map(table => {
+    // Format heading as a plain line (without # prefix)
+    const headingLine = table.heading;
+
+    const rows = table.data.map(row =>
+      row.map(cell => {
+        const cellText = String(cell).trim();
+        // Escape cells containing commas, quotes, or newlines
+        if (cellText.includes(',') || cellText.includes('"') || cellText.includes('\n')) {
+          return `"${cellText.replace(/"/g, '""')}"`;
+        }
+        return cellText;
+      }).join(',')
+    );
+
+    return `${headingLine}\n${rows.join('\n')}`;
+  });
+}
+
+/**
+ * Calculates the size of data in bytes.
+ * @param data - String or array of strings to measure
+ * @returns Size in bytes
+ */
+export function calculateDataSize(data: string | string[]): number {
+  if (Array.isArray(data)) {
+    return data.reduce((total, str) => total + new Blob([str]).size, 0);
+  }
+  return new Blob([data]).size;
+}
+
+/**
+ * Formats a byte count into a human-readable file size.
+ * @param bytes - Number of bytes
+ * @returns Formatted string (e.g., "1.5 MB", "500 KB", "123 bytes")
+ */
+export function formatFileSize(bytes: number): string {
+  const mb = bytes / (1024 * 1024);
+  if (mb >= 1) return `${mb.toFixed(1)} MB`;
+  const kb = bytes / 1024;
+  if (kb >= 1) return `${kb.toFixed(1)} KB`;
+  return `${bytes} bytes`;
+}
+
+/**
  * Sanitizes a filename by removing invalid characters.
  * @param name - The page title or desired filename
  * @param maxLength - Maximum length for the filename

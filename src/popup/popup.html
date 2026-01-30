@@ -63,14 +63,53 @@
     </main>
 
     <footer class="footer">
-      <button id="downloadBtn" class="primary-btn" disabled>
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-          <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
-          <polyline points="7 10 12 15 17 10"/>
-          <line x1="12" y1="15" x2="12" y2="3"/>
-        </svg>
-        Download Markdown
-      </button>
+      <div class="footer-toolbar">
+        <div class="copy-button-wrapper">
+          <button id="copyBtn" class="primary-btn copy-btn-main" disabled aria-label="Copy selected tables" aria-haspopup="true" aria-expanded="false">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <rect x="9" y="9" width="13" height="13" rx="2" ry="2"/>
+              <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>
+            </svg>
+            <span class="btn-text">Copy</span>
+            <svg class="dropdown-arrow" width="12" height="12" viewBox="0 0 24 24" fill="currentColor">
+              <path d="M7 10l5 5 5-5z"/>
+            </svg>
+          </button>
+          <div id="copyDropdown" class="copy-dropdown" role="menu" aria-label="Copy format options">
+            <button id="copyMarkdownBtn" class="copy-dropdown-item" role="menuitem" data-format="markdown">
+              <span class="format-name">Markdown</span>
+              <span class="format-desc">All tables combined</span>
+            </button>
+            <button id="copyCsvBtn" class="copy-dropdown-item" role="menuitem" data-format="csv">
+              <span class="format-name">CSV</span>
+              <span class="format-desc">All tables combined</span>
+            </button>
+          </div>
+        </div>
+        <div class="download-button-wrapper">
+          <button id="downloadBtn" class="primary-btn download-btn-main" disabled aria-label="Download selected tables" aria-haspopup="true" aria-expanded="false">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+              <polyline points="7 10 12 15 17 10"/>
+              <line x1="12" y1="15" x2="12" y2="3"/>
+            </svg>
+            <span class="btn-text">Download</span>
+            <svg class="dropdown-arrow" width="12" height="12" viewBox="0 0 24 24" fill="currentColor">
+              <path d="M7 10l5 5 5-5z"/>
+            </svg>
+          </button>
+          <div id="downloadDropdown" class="download-dropdown" role="menu" aria-label="Download format options">
+            <button id="downloadMarkdownBtn" class="download-dropdown-item" role="menuitem" data-format="markdown">
+              <span class="format-name">Markdown</span>
+              <span class="format-desc">.md file</span>
+            </button>
+            <button id="downloadCsvBtn" class="download-dropdown-item" role="menuitem" data-format="csv">
+              <span class="format-name">CSV</span>
+              <span class="format-desc">.csv file</span>
+            </button>
+          </div>
+        </div>
+      </div>
     </footer>
 
     <div id="preferencesPanel" class="preferences-panel">
@@ -93,6 +132,8 @@
     </div>
 
     <div id="toastContainer" class="toast-container"></div>
+
+    <div id="ariaLiveRegion" class="visually-hidden" role="status" aria-live="polite" aria-atomic="true"></div>
 
     <div id="confirmDialog" class="confirm-dialog">
       <div class="confirm-dialog-content">

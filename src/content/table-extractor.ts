@@ -57,6 +57,18 @@ export function findClosestHeading(table: HTMLTableElement, headings: Element[])
 }
 
 /**
+ * Normalizes text by replacing non-breaking spaces and other whitespace
+ * characters with regular spaces, then trimming.
+ * @param text - The text to normalize
+ * @returns Normalized and trimmed text
+ */
+function normalizeText(text: string | null | undefined): string {
+  if (!text) return '';
+  // Replace non-breaking spaces (U+00A0) and other Unicode whitespace with regular space
+  return text.replace(/[\u00A0\u200B\u200C\u200D\u2060\uFEFF]/g, ' ').trim();
+}
+
+/**
  * Extracts data from a table element.
  * Handles both td and th cells, trims whitespace.
  * @param table - The table element to extract data from
@@ -71,7 +83,7 @@ export function extractTableData(table: HTMLTableElement): string[][] {
     const tableCells = row.querySelectorAll('td, th');
 
     tableCells.forEach((cell) => {
-      cells.push(cell.textContent?.trim() ?? '');
+      cells.push(normalizeText(cell.textContent));
     });
 
     if (cells.length > 0) {
@@ -112,7 +124,7 @@ export function extractTablesFromDocument(): ExtractedTable[] {
 
       tables.push({
         id: index,
-        heading: heading?.textContent?.trim() ?? 'Untitled Table',
+        heading: normalizeText(heading?.textContent) || 'Untitled Table',
         data: tableData
       });
     }

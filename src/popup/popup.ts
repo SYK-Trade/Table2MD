@@ -14,10 +14,15 @@ import {
   formatToMarkdown,
   sanitizeFilename,
   getMatchingPatternTables,
+  formatToCSV,
+  calculateDataSize,
+  formatFileSize,
   type UrlSegment,
   type PatternPreference,
   type TableData
 } from './utils.js';
+
+type CopyFormat = 'markdown' | 'csv';
 
 // Global state
 let extractedTables: TableData[] = [];
@@ -612,27 +617,197 @@ async function ensureContentScript(tabId: number): Promise<boolean> {
 }
 
 /**
- * Downloads the selected tables as a Markdown file.
+ * Downloads the selected tables as a file in the specified format.
+ * @param format - The format to download (markdown or csv)
  */
-function downloadMarkdown(): void {
+function downloadFile(format: CopyFormat): void {
   if (selectedTables.size === 0) {
     return;
   }
 
   const selectedTablesData = extractedTables.filter(table => selectedTables.has(table.id));
-  const markdown = formatToMarkdown(selectedTablesData);
-  const blob = new Blob([markdown], { type: 'text/markdown' });
-  const url = URL.createObjectURL(blob);
-
   const sanitizedName = sanitizeFilename(pageTitle, CONFIG.MAX_FILENAME_LENGTH);
+
+  let content: string;
+  let mimeType: string;
+  let extension: string;
+
+  if (format === 'markdown') {
+    content = formatToMarkdown(selectedTablesData);
+    mimeType = 'text/markdown';
+    extension = 'md';
+  } else {
+    const csvTables = formatToCSV(selectedTablesData);
+    content = csvTables.join('\n\n');
+    mimeType = 'text/csv';
+    extension = 'csv';
+  }
+
+  const blob = new Blob([content], { type: mimeType });
+  const url = URL.createObjectURL(blob);
 
   const a = document.createElement('a');
   a.href = url;
-  a.download = `${sanitizedName}.md`;
+  a.download = `${sanitizedName}.${extension}`;
   document.body.appendChild(a);
   a.click();
   document.body.removeChild(a);
   URL.revokeObjectURL(url);
+}
+
+/**
+ * Copies the selected tables to the clipboard in the specified format.
+ * @param format - The format to copy (markdown or csv)
+ */
+async function copyToClipboard(format: CopyFormat): Promise<void> {
+  if (selectedTables.size === 0) return;
+
+  const selectedTablesData = extractedTables.filter(table =>
+    selectedTables.has(table.id)
+  );
+
+  try {
+    if (!navigator.clipboard) {
+      throw new Error('Clipboard API not supported');
+    }
+
+    let dataSize: number;
+    let content: string;
+
+    if (format === 'markdown') {
+      content = formatToMarkdown(selectedTablesData);
+      dataSize = calculateDataSize(content);
+    } else {
+      const csvTables = formatToCSV(selectedTablesData);
+      // Combine all CSV tables with double newline separator
+      content = csvTables.join('\n\n');
+      dataSize = calculateDataSize(content);
+    }
+
+    if (dataSize > 1024 * 1024) {
+      const confirmed = await showConfirmDialog(
+        `The selected tables contain approximately ${formatFileSize(dataSize)} of data. ` +
+        `This may take a moment to copy. Continue?`
+      );
+      if (!confirmed) return;
+    }
+
+    await navigator.clipboard.writeText(content);
+
+    const tableCount = selectedTablesData.length;
+    const formatName = format === 'markdown' ? 'Markdown' : 'CSV';
+    const message = `Copied ${tableCount} table${tableCount !== 1 ? 's' : ''} as ${formatName} to clipboard`;
+
+    showNotification(message, 'success');
+    announceToScreenReader(message);
+    setCopyButtonCopiedState();
+
+  } catch (error) {
+    let errorMessage = 'Could not copy to clipboard. Please try again.';
+
+    if (error instanceof Error) {
+      if (error.name === 'NotAllowedError' || error.message.includes('Permission')) {
+        errorMessage = 'Could not copy to clipboard. The browser denied access. Please check clipboard permissions.';
+      } else if (error.message.includes('Clipboard API not supported')) {
+        errorMessage = 'Copy to clipboard is not supported in this browser.';
+      }
+    }
+
+    showNotification(errorMessage, 'error');
+    announceToScreenReader(`Copy failed: ${errorMessage}`);
+    console.error('Clipboard error:', error);
+  }
+}
+
+/**
+ * Toggles the copy dropdown menu visibility.
+ */
+function toggleCopyDropdown(): void {
+  const dropdown = getElementById('copyDropdown');
+  const copyBtn = getElementByIdTyped<HTMLButtonElement>('copyBtn');
+  const isVisible = dropdown.classList.contains('visible');
+
+  if (isVisible) {
+    dropdown.classList.remove('visible');
+    copyBtn.setAttribute('aria-expanded', 'false');
+  } else {
+    dropdown.classList.add('visible');
+    copyBtn.setAttribute('aria-expanded', 'true');
+  }
+}
+
+/**
+ * Closes the copy dropdown menu.
+ */
+function closeCopyDropdown(): void {
+  const dropdown = getElementById('copyDropdown');
+  const copyBtn = getElementByIdTyped<HTMLButtonElement>('copyBtn');
+  dropdown.classList.remove('visible');
+  copyBtn.setAttribute('aria-expanded', 'false');
+}
+
+/**
+ * Toggles the download dropdown menu visibility.
+ */
+function toggleDownloadDropdown(): void {
+  const dropdown = getElementById('downloadDropdown');
+  const downloadBtn = getElementByIdTyped<HTMLButtonElement>('downloadBtn');
+  const isVisible = dropdown.classList.contains('visible');
+
+  if (isVisible) {
+    dropdown.classList.remove('visible');
+    downloadBtn.setAttribute('aria-expanded', 'false');
+  } else {
+    dropdown.classList.add('visible');
+    downloadBtn.setAttribute('aria-expanded', 'true');
+  }
+}
+
+/**
+ * Closes the download dropdown menu.
+ */
+function closeDownloadDropdown(): void {
+  const dropdown = getElementById('downloadDropdown');
+  const downloadBtn = getElementByIdTyped<HTMLButtonElement>('downloadBtn');
+  dropdown.classList.remove('visible');
+  downloadBtn.setAttribute('aria-expanded', 'false');
+}
+
+/**
+ * Closes all dropdown menus.
+ */
+function closeAllDropdowns(): void {
+  closeCopyDropdown();
+  closeDownloadDropdown();
+}
+
+/**
+ * Sets the copy button to the "Copied!" state for 2 seconds.
+ */
+function setCopyButtonCopiedState(): void {
+  const copyBtn = getElementByIdTyped<HTMLButtonElement>('copyBtn');
+  const btnText = copyBtn.querySelector('.btn-text') as HTMLElement;
+
+  const originalText = btnText.textContent;
+  btnText.textContent = 'Copied!';
+  copyBtn.classList.add('copied');
+  copyBtn.disabled = true;
+
+  setTimeout(() => {
+    btnText.textContent = originalText;
+    copyBtn.classList.remove('copied');
+    copyBtn.disabled = selectedTables.size === 0;
+  }, 2000);
+}
+
+/**
+ * Announces a message to screen readers via ARIA live region.
+ * @param message - The message to announce
+ */
+function announceToScreenReader(message: string): void {
+  const liveRegion = getElementById('ariaLiveRegion');
+  liveRegion.textContent = message;
+  setTimeout(() => { liveRegion.textContent = ''; }, 1000);
 }
 
 /**
@@ -833,6 +1008,7 @@ function renderTableList(tables: TableData[], tabId: number, savedPreferences: S
 async function extractTables(): Promise<void> {
   const statusDiv = getElementById('status');
   const downloadBtn = getElementByIdTyped<HTMLButtonElement>('downloadBtn');
+  const copyBtn = getElementByIdTyped<HTMLButtonElement>('copyBtn');
   const previewDiv = getElementById('preview');
   const tableList = getElementById('tableList');
   const selectAllCheckbox = getElementByIdTyped<HTMLInputElement>('selectAllCheckbox');
@@ -842,6 +1018,7 @@ async function extractTables(): Promise<void> {
   statusDiv.className = 'status loading';
   previewDiv.innerHTML = '';
   downloadBtn.disabled = true;
+  copyBtn.disabled = true;
   selectedTables.clear();
   tableList.classList.remove('visible');
   savePreferenceSection.classList.remove('visible');
@@ -864,6 +1041,7 @@ async function extractTables(): Promise<void> {
     statusDiv.textContent = '';
     statusDiv.className = 'status';
     downloadBtn.disabled = false;
+    copyBtn.disabled = false;
     tableList.classList.add('visible');
     (document.querySelector('.footer') as HTMLElement).classList.add('visible');
 
@@ -942,6 +1120,13 @@ function updateSelectionCounter(): void {
   const count = selectedTables.size;
   const total = extractedTables.length;
   counter.textContent = `tables selected: ${count}/${total}`;
+
+  const copyBtn = getElementByIdTyped<HTMLButtonElement>('copyBtn');
+  const downloadBtn = getElementByIdTyped<HTMLButtonElement>('downloadBtn');
+  const hasSelection = count > 0;
+
+  copyBtn.disabled = !hasSelection;
+  downloadBtn.disabled = !hasSelection;
 }
 
 /**
@@ -950,7 +1135,87 @@ function updateSelectionCounter(): void {
 document.addEventListener('DOMContentLoaded', async () => {
   await extractTables();
 
-  getElementByIdTyped<HTMLButtonElement>('downloadBtn').addEventListener('click', downloadMarkdown);
+  // Copy button toggle handler
+  const copyBtn = getElementByIdTyped<HTMLButtonElement>('copyBtn');
+  const copyDropdown = getElementById('copyDropdown');
+  const copyMarkdownBtn = getElementByIdTyped<HTMLButtonElement>('copyMarkdownBtn');
+  const copyCsvBtn = getElementByIdTyped<HTMLButtonElement>('copyCsvBtn');
+
+  // Download button toggle handler
+  const downloadBtn = getElementByIdTyped<HTMLButtonElement>('downloadBtn');
+  const downloadDropdown = getElementById('downloadDropdown');
+  const downloadMarkdownBtn = getElementByIdTyped<HTMLButtonElement>('downloadMarkdownBtn');
+  const downloadCsvBtn = getElementByIdTyped<HTMLButtonElement>('downloadCsvBtn');
+
+  copyBtn.addEventListener('click', () => {
+    if (copyBtn.disabled) return;
+    closeDownloadDropdown();
+    toggleCopyDropdown();
+  });
+
+  downloadBtn.addEventListener('click', () => {
+    if (downloadBtn.disabled) return;
+    closeCopyDropdown();
+    toggleDownloadDropdown();
+  });
+
+  // Copy dropdown item handlers
+  copyMarkdownBtn.addEventListener('click', async () => {
+    closeCopyDropdown();
+    if (selectedTables.size > 0) {
+      await copyToClipboard('markdown');
+    }
+  });
+
+  copyCsvBtn.addEventListener('click', async () => {
+    closeCopyDropdown();
+    if (selectedTables.size > 0) {
+      await copyToClipboard('csv');
+    }
+  });
+
+  // Download dropdown item handlers
+  downloadMarkdownBtn.addEventListener('click', () => {
+    closeDownloadDropdown();
+    if (selectedTables.size > 0) {
+      downloadFile('markdown');
+    }
+  });
+
+  downloadCsvBtn.addEventListener('click', () => {
+    closeDownloadDropdown();
+    if (selectedTables.size > 0) {
+      downloadFile('csv');
+    }
+  });
+
+  // Click outside to close dropdowns
+  document.addEventListener('click', (e) => {
+    const clickInCopyDropdown = copyDropdown.contains(e.target as Node);
+    const clickInCopyButton = copyBtn.contains(e.target as Node);
+    const clickInDownloadDropdown = downloadDropdown.contains(e.target as Node);
+    const clickInDownloadButton = downloadBtn.contains(e.target as Node);
+
+    if (!clickInCopyDropdown && !clickInCopyButton && !clickInDownloadDropdown && !clickInDownloadButton) {
+      closeAllDropdowns();
+    }
+  });
+
+  // Keyboard navigation for copy dropdown
+  copyDropdown.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') {
+      closeCopyDropdown();
+      copyBtn.focus();
+    }
+  });
+
+  // Keyboard navigation for download dropdown
+  downloadDropdown.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') {
+      closeDownloadDropdown();
+      downloadBtn.focus();
+    }
+  });
 
   getElementByIdTyped<HTMLInputElement>('selectAllCheckbox').addEventListener('change', (e) => {
     const checkboxes = document.querySelectorAll('.table-checkbox');
