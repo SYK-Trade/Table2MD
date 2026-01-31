@@ -1,0 +1,157 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>Table2MD</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div class="popup">
+    <header class="header">
+      <h1 class="title">Table2MD</h1>
+      <p class="subtitle">Table to Markdown</p>
+    </header>
+
+    <main class="main">
+      <div id="status" class="status"></div>
+
+      <div id="tableList" class="table-list">
+        <div class="table-list-header">
+          <label class="checkbox-label">
+            <input type="checkbox" id="selectAllCheckbox">
+            <span class="checkmark"></span>
+            <span>Select All</span>
+          </label>
+          <span id="selectionCounter" class="selection-counter"></span>
+        </div>
+        <div id="preview" class="preview-list"></div>
+      </div>
+
+      <div id="savePreferenceSection" class="save-preference-section">
+        <h3 id="savePrefHeading" class="section-heading clickable">
+          Save selection for
+          <svg class="heading-chevron" width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
+            <path d="M7 10l5 5 5-5z"/>
+          </svg>
+        </h3>
+        <div class="save-pref-content">
+          <div class="pref-buttons-row">
+          <button id="saveDomainBtn" class="secondary-btn-half">This domain</button>
+          <button id="togglePatternBuilder" class="secondary-btn-half toggle-pattern-btn">
+            Custom URL pattern
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
+              <path d="M7 10l5 5 5-5z"/>
+            </svg>
+          </button>
+        </div>
+
+        <div id="patternBuilderContent" class="pattern-builder-content">
+          <div class="current-url">
+            <span class="url-label">Click segments to convert to wildcard (*)</span>
+            <div id="urlSegments" class="url-segments"></div>
+          </div>
+
+          <div class="pattern-preview">
+            <span class="url-label">Pattern preview:</span>
+            <code id="patternDisplay"></code>
+          </div>
+
+          <div class="pattern-actions">
+            <button id="resetPatternBtn" class="secondary-btn">Reset</button>
+            <button id="savePatternBtn" class="primary-btn-small">Save Pattern</button>
+          </div>
+        </div>
+        </div>
+      </div>
+
+      <div class="preferences-section">
+        <button id="managePrefsBtn" class="link-btn">Manage saved preferences</button>
+      </div>
+    </main>
+
+    <footer class="footer">
+      <div class="footer-toolbar">
+        <div class="copy-button-wrapper">
+          <button id="copyBtn" class="primary-btn copy-btn-main" disabled aria-label="Copy selected tables" aria-haspopup="true" aria-expanded="false">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <rect x="9" y="9" width="13" height="13" rx="2" ry="2"/>
+              <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>
+            </svg>
+            <span class="btn-text">Copy</span>
+            <svg class="dropdown-arrow" width="12" height="12" viewBox="0 0 24 24" fill="currentColor">
+              <path d="M7 10l5 5 5-5z"/>
+            </svg>
+          </button>
+          <div id="copyDropdown" class="copy-dropdown" role="menu" aria-label="Copy format options">
+            <button id="copyMarkdownBtn" class="copy-dropdown-item" role="menuitem" data-format="markdown">
+              <span class="format-name">Markdown</span>
+              <span class="format-desc">All tables combined</span>
+            </button>
+            <button id="copyCsvBtn" class="copy-dropdown-item" role="menuitem" data-format="csv">
+              <span class="format-name">CSV</span>
+              <span class="format-desc">All tables combined</span>
+            </button>
+          </div>
+        </div>
+        <div class="download-button-wrapper">
+          <button id="downloadBtn" class="primary-btn download-btn-main" disabled aria-label="Download selected tables" aria-haspopup="true" aria-expanded="false">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+              <polyline points="7 10 12 15 17 10"/>
+              <line x1="12" y1="15" x2="12" y2="3"/>
+            </svg>
+            <span class="btn-text">Download</span>
+            <svg class="dropdown-arrow" width="12" height="12" viewBox="0 0 24 24" fill="currentColor">
+              <path d="M7 10l5 5 5-5z"/>
+            </svg>
+          </button>
+          <div id="downloadDropdown" class="download-dropdown" role="menu" aria-label="Download format options">
+            <button id="downloadMarkdownBtn" class="download-dropdown-item" role="menuitem" data-format="markdown">
+              <span class="format-name">Markdown</span>
+              <span class="format-desc">.md file</span>
+            </button>
+            <button id="downloadCsvBtn" class="download-dropdown-item" role="menuitem" data-format="csv">
+              <span class="format-name">CSV</span>
+              <span class="format-desc">.csv file</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    </footer>
+
+    <div id="preferencesPanel" class="preferences-panel">
+      <div class="preferences-panel-content">
+        <div class="preferences-header">
+          <h3>Saved Preferences</h3>
+          <button id="closePrefsBtn" class="close-btn">&times;</button>
+        </div>
+
+        <div class="preferences-tabs">
+          <button id="domainPrefsTab" class="tab-btn active">By Domain</button>
+          <button id="patternPrefsTab" class="tab-btn">By Pattern</button>
+        </div>
+
+        <div id="domainPrefsList" class="preferences-list"></div>
+        <div id="patternPrefsList" class="preferences-list" style="display: none;"></div>
+
+        <button id="clearAllPrefsBtn" class="clear-btn">Clear All</button>
+      </div>
+    </div>
+
+    <div id="toastContainer" class="toast-container"></div>
+
+    <div id="ariaLiveRegion" class="visually-hidden" role="status" aria-live="polite" aria-atomic="true"></div>
+
+    <div id="confirmDialog" class="confirm-dialog">
+      <div class="confirm-dialog-content">
+        <p id="confirmMessage" class="confirm-message"></p>
+        <div class="confirm-actions">
+          <button id="confirmCancel" class="confirm-btn cancel">Cancel</button>
+          <button id="confirmOk" class="confirm-btn ok">Confirm</button>
+        </div>
+      </div>
+    </div>
+  </div>
+  <script src="popup.js"></script>
+</body>
+</html>
