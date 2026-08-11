@@ -16,7 +16,8 @@ tests/
 │   ├── popup-pattern-builder.test.ts
 │   ├── property-based-patterns.test.ts
 │   ├── content.extractor.test.ts
-│   └── table-fixtures-p0.test.ts  # P0 golden MD export pipeline
+│   ├── table-fixtures-p0.test.ts  # P0 golden MD export pipeline
+│   └── table-fixtures-p1.test.ts  # P1 semantic / selection quality
 │
 ├── integration/              # Integration tests (Chrome API mocks)
 │   ├── setup.ts              # Integration setup (storage.sync + local)
@@ -33,12 +34,15 @@ tests/
 └── fixtures/                 # Test fixtures
     ├── sample-tables.html    # Sample HTML page
     ├── test-data.ts          # Shared TS fixtures / snippets
-    ├── p0-registry.ts        # P0 id → gallery file map
+    ├── p0-registry.ts        # P0 intentional specs
+    ├── p1-registry.ts        # P1 intentional specs
     ├── gallery/              # Curated HTML tables (stable ids)
     │   ├── 01-basic.html
     │   ├── 02-headers.html
     │   ├── 03-spans.html
-    │   └── 04-messy-text.html
+    │   ├── 04-messy-text.html
+    │   ├── 05-semantics.html
+    │   └── 06-layout-noise.html
     └── expected/             # Golden Markdown per table id
         └── <table-id>.md
 ```
@@ -177,6 +181,35 @@ node scripts/generate-p0-goldens.mjs
 ```
 
 Do **not** overwrite registry expectations from a live extract run to silence failures.
+
+### P1 golden gallery (semantic / selection quality)
+
+Curated corpus for **heading resolution**, **header detection**, **nested tables**,
+and **layout noise filtering**. Specs are hand-authored in `p1-registry.ts`.
+
+| Layer | Path |
+| ----- | ---- |
+| Taxonomy / checklist | `tests/TABLE_FIXTURES.md` |
+| **Intentional specs** | `tests/fixtures/p1-registry.ts` |
+| HTML gallery | `tests/fixtures/gallery/05-semantics.html`, `06-layout-noise.html` |
+| Golden Markdown (export fixtures) | `tests/fixtures/expected/*.md` |
+| Automated tests | `tests/unit/table-fixtures-p1.test.ts` |
+
+Each export fixture asserts the same layers as P0, plus `detectFirstRowIsHeader`.
+Exclude fixtures (`role-presentation`, `tiny-1x1`) assert absence from
+`extractTablesFromDocument`. Nested fixtures also assert document-level multi-table extract.
+
+Run only the P1 suite:
+
+```bash
+npx vitest run tests/unit/table-fixtures-p1.test.ts
+```
+
+Sync `expected/*.md` from the P1 registry after intentional spec changes:
+
+```bash
+node scripts/generate-p1-goldens.mjs
+```
 
 ### Sample Tables HTML
 

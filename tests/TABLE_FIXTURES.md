@@ -151,7 +151,8 @@ tests/fixtures/expected/
   <table-id>.md           # review copy of intentional Markdown (from registry)
   <table-id>.csv          # optional intentional CSV
 
-tests/fixtures/p0-registry.ts   # hand-authored specs (P0); P1+ get their own registries
+tests/fixtures/p0-registry.ts   # hand-authored specs (P0)
+tests/fixtures/p1-registry.ts   # hand-authored specs (P1)
 ```
 
 Each table should have:
@@ -214,8 +215,10 @@ Roughly **25–40 tables**, not hundreds. After the initial matrix, add a fixtur
 
 ### P1 — semantic / selection quality
 
-| ID (suggested) | Variant | Why it bites |
-| -------------- | ------- | ------------ |
+**Status: implemented** — gallery HTML (`05-semantics.html`, `06-layout-noise.html`) + hand-authored specs in `tests/fixtures/p1-registry.ts` + `tests/unit/table-fixtures-p1.test.ts`. Includes product contracts for header detection, heading resolution, nested tables, and filtering `role="presentation"` / 1×1 decorative tables.
+
+| ID | Variant | Why it bites |
+| -- | ------- | ------------ |
 | `no-thead-all-td` | No `<thead>`, all `<td>` | Header detection wrong |
 | `first-row-not-header` | First row is data | Optional / auto header mode |
 | `th-in-first-column` | Row headers only (`th` in first col) | Ambiguous header model |
@@ -285,8 +288,8 @@ That single regression is higher value than dozens of invent-for-coverage cases.
 
 1. **Regression fixture** for the financial multi-header / `<br>` / median-row case + intentional expected MD  
 2. Fill **P0** matrix (~10–12 tables) with intentional expected grid/MD — **done**  
-3. Fill **P1** semantic cases (~10–12) the same way  
-4. Add **P2** only where product features (filter layout tables, rescan, iframes) land  
+3. Fill **P1** semantic cases (~10–12) the same way — **done**  
+4. Add **P2** only where product features (broader layout filters, rescan, iframes) land  
 5. Grow thereafter only from **real failures**
 
 ---
@@ -339,8 +342,11 @@ When a real page breaks Table2MD (or when filling the next priority matrix):
 | `tests/fixtures/gallery/` | Curated HTML tables (input) |
 | `tests/fixtures/expected/` | Review copies of intentional Markdown |
 | `tests/fixtures/p0-registry.ts` | **P0 source of truth** — hand-authored expected grid/MD/probes |
-| `tests/unit/table-fixtures-p0.test.ts` | Asserts product logic against registry specs |
-| `scripts/generate-p0-goldens.mjs` | Syncs `expected/*.md` **from registry only** (never from live extract) |
+| `tests/fixtures/p1-registry.ts` | **P1 source of truth** — semantic / selection intentional specs |
+| `tests/unit/table-fixtures-p0.test.ts` | Asserts product logic against P0 registry specs |
+| `tests/unit/table-fixtures-p1.test.ts` | Asserts product logic against P1 registry specs |
+| `scripts/generate-p0-goldens.mjs` | Syncs `expected/*.md` **from P0 registry only** (never from live extract) |
+| `scripts/generate-p1-goldens.mjs` | Syncs `expected/*.md` **from P1 registry only** (never from live extract) |
 | `tests/fixtures/sample-tables.html` | Existing sample page |
 | `tests/fixtures/test-data.ts` | Shared TS fixtures / HTML snippets |
 | `tests/unit/content.extractor.test.ts` | Extractor unit tests |

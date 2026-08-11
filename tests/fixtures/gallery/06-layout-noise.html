@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>P1 Gallery — nested tables and layout noise</title>
+</head>
+<body>
+  <!-- nested-tables: outer + inner both extractable; outer cell must not smash nested text -->
+  <h2>Nested Tables</h2>
+  <table id="nested-tables">
+    <thead>
+      <tr>
+        <th>Label</th>
+        <th>Details</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td>Outer row</td>
+        <td>
+          <table id="nested-tables-inner">
+            <thead>
+              <tr>
+                <th>Inner A</th>
+                <th>Inner B</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>x</td>
+                <td>y</td>
+              </tr>
+            </tbody>
+          </table>
+        </td>
+      </tr>
+    </tbody>
+  </table>
+
+  <!-- role-presentation: layout chrome — must be filtered from selection -->
+  <table id="role-presentation" role="presentation">
+    <tr>
+      <td>Nav</td>
+      <td>Home</td>
+      <td>About</td>
+    </tr>
+  </table>
+
+  <!-- tiny-1x1: decorative single cell — must be filtered from selection -->
+  <table id="tiny-1x1">
+    <tr>
+      <td>•</td>
+    </tr>
+  </table>
+
+  <!-- Sibling real table so document extract still has signal when noise is filtered -->
+  <h2>Keep Real Table</h2>
+  <table id="layout-noise-keep">
+    <thead>
+      <tr>
+        <th>Col</th>
+        <th>Val</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td>A</td>
+        <td>1</td>
+      </tr>
+    </tbody>
+  </table>
+</body>
+</html>

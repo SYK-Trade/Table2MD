@@ -85,9 +85,12 @@ function parseSpan(value: string | null): number {
 /**
  * Reads visible cell text. Converts <br> to spaces so stacked labels like
  * "CMP<br>Rs." become "CMP Rs." (textContent alone often yields "CMPRs.").
+ * Nested tables are stripped so parent cells do not smash child table text
+ * (nested tables are extracted as separate document entries).
  */
 function getCellText(cell: HTMLElement): string {
   const clone = cell.cloneNode(true) as HTMLElement;
+  clone.querySelectorAll('table').forEach(nested => nested.remove());
   clone.querySelectorAll('br').forEach(br => {
     br.replaceWith(document.createTextNode(' '));
   });
@@ -228,7 +231,8 @@ export function extractTableData(table: HTMLTableElement): string[][] {
 
 /**
  * Whether the first data row should be treated as a Markdown header row.
- * True if the table has a non-empty thead, or the first row contains a th.
+ * True if the table has a non-empty thead, or every cell in the first row is th.
+ * Mixed th/td first rows (row-header key/value tables) are not column headers.
  */
 export function detectFirstRowIsHeader(table: HTMLTableElement): boolean {
   const thead = table.tHead;
@@ -239,7 +243,32 @@ export function detectFirstRowIsHeader(table: HTMLTableElement): boolean {
   const firstRow = table.rows[0];
   if (!firstRow) return true;
 
-  return Array.from(firstRow.cells).some(cell => cell.tagName === 'TH');
+  const cells = Array.from(firstRow.cells);
+  if (cells.length === 0) return true;
+
+  return cells.every(cell => cell.tagName === 'TH');
+}
+
+/**
+ * Whether a table should be offered for selection/export.
+ * Skips layout roles (presentation/none) and decorative 1×1 tables.
+ */
+export function shouldIncludeTable(
+  table: HTMLTableElement,
+  tableData: string[][]
+): boolean {
+  const role = (table.getAttribute('role') || '').toLowerCase().trim();
+  if (role === 'presentation' || role === 'none') {
+    return false;
+  }
+
+  // Decorative 1×1 (or empty after extract)
+  if (tableData.length === 0) return false;
+  if (tableData.length === 1 && tableData[0].length <= 1) {
+    return false;
+  }
+
+  return true;
 }
 
 /**
@@ -299,20 +328,24 @@ export function extractTablesFromDocument(): ExtractedTable[] {
   // Build heading cache once for all tables
   const headings = buildHeadingCache();
 
-  allTables.forEach((table, index) => {
+  let nextId = 0;
+  allTables.forEach(table => {
     const tableData = extractTableData(table);
 
-    if (tableData.length > 0) {
-      // Store the table ID on the element for later reference
-      table.dataset.tableId = String(index);
-
-      tables.push({
-        id: index,
-        heading: resolveTableHeading(table, headings),
-        data: tableData,
-        firstRowIsHeader: detectFirstRowIsHeader(table)
-      });
+    if (!shouldIncludeTable(table, tableData)) {
+      return;
     }
+
+    // Store the table ID on the element for later reference
+    table.dataset.tableId = String(nextId);
+
+    tables.push({
+      id: nextId,
+      heading: resolveTableHeading(table, headings),
+      data: tableData,
+      firstRowIsHeader: detectFirstRowIsHeader(table)
+    });
+    nextId += 1;
   });
 
   return tables;

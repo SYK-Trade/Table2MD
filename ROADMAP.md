@@ -21,11 +21,11 @@ Next steps for features and optimisations, based on the current state of **v1.4.
 
 | Feature                               | Impact                                                                                                                                                              |
 | ------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Filter layout / decorative tables** | Skip `role="presentation"`, tiny 1×1 tables, pure-nav chrome. Cuts noise on news/docs sites.                                                                        |
+| **Filter layout / decorative tables** | Partial — skips `role="presentation"` / `role="none"` and 1×1 tables via `shouldIncludeTable`. Broader pure-nav chrome heuristics still open.                       |
 | **Stable table IDs (not DOM index)**  | Prefs key off `id: number` from `querySelectorAll('table')` order. DOM shifts break saved selections. Prefer a fingerprint (e.g. heading + size + first-row cells). |
 | **Rescan / “Refresh tables”**         | SPAs load tables after open; popup is one-shot. Button + optional short debounce on DOM change.                                                                     |
 | **Same-origin iframes**               | Tables in docs/help frames are invisible today.                                                                                                                     |
-| **Nested tables**                     | Nested `<table>` currently flattens poorly; either skip inner ones or extract as separate items with hierarchy.                                                     |
+| **Nested tables**                     | Done for extract — nested tables are separate entries; parent cells strip nested table text (P1 fixtures). Hierarchy / UI grouping still open.                      |
 
 Stable IDs are especially important if preferences continue to grow in importance.
 
@@ -88,7 +88,7 @@ Not always user-facing, but compounds quality:
 
 ```text
 P0  Correctness: MD pipe escape, caption, colspan/rowspan, optional non-header first row  ✅
-P1  Product: stable table IDs + layout-table filter + rescan button
+P1  Semantic fixtures + presentation/1×1 filter + nested cell text  ✅ (stable IDs + rescan still open)
 P2  UX: list search + mini preview (and/or context-menu export)
 P3  Platform: Side Panel or keyboard command
 P4  Formats: TSV + JSON + page metadata in export

@@ -38,6 +38,7 @@
   }
   function getCellText(cell) {
     const clone = cell.cloneNode(true);
+    clone.querySelectorAll("table").forEach((nested) => nested.remove());
     clone.querySelectorAll("br").forEach((br) => {
       br.replaceWith(document.createTextNode(" "));
     });
@@ -137,7 +138,20 @@
     }
     const firstRow = table.rows[0];
     if (!firstRow) return true;
-    return Array.from(firstRow.cells).some((cell) => cell.tagName === "TH");
+    const cells = Array.from(firstRow.cells);
+    if (cells.length === 0) return true;
+    return cells.every((cell) => cell.tagName === "TH");
+  }
+  function shouldIncludeTable(table, tableData) {
+    const role = (table.getAttribute("role") || "").toLowerCase().trim();
+    if (role === "presentation" || role === "none") {
+      return false;
+    }
+    if (tableData.length === 0) return false;
+    if (tableData.length === 1 && tableData[0].length <= 1) {
+      return false;
+    }
+    return true;
   }
   function resolveTableHeading(table, headings) {
     const caption = table.caption;
@@ -167,17 +181,20 @@
     const tables = [];
     const allTables = document.querySelectorAll("table");
     const headings = buildHeadingCache();
-    allTables.forEach((table, index) => {
+    let nextId = 0;
+    allTables.forEach((table) => {
       const tableData = extractTableData(table);
-      if (tableData.length > 0) {
-        table.dataset.tableId = String(index);
-        tables.push({
-          id: index,
-          heading: resolveTableHeading(table, headings),
-          data: tableData,
-          firstRowIsHeader: detectFirstRowIsHeader(table)
-        });
+      if (!shouldIncludeTable(table, tableData)) {
+        return;
       }
+      table.dataset.tableId = String(nextId);
+      tables.push({
+        id: nextId,
+        heading: resolveTableHeading(table, headings),
+        data: tableData,
+        firstRowIsHeader: detectFirstRowIsHeader(table)
+      });
+      nextId += 1;
     });
     return tables;
   }

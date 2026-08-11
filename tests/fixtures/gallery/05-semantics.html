@@ -1,0 +1,182 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>P1 Gallery — semantic / heading / header model</title>
+</head>
+<body>
+  <!-- untitled: no caption / aria / heading → Untitled Table (must come before any h*) -->
+  <table id="untitled">
+    <thead>
+      <tr>
+        <th>X</th>
+        <th>Y</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td>1</td>
+        <td>2</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <!-- no-thead-all-td: no thead, all td — first row is data, synthetic Column N headers -->
+  <h2>No Thead All Td</h2>
+  <table id="no-thead-all-td">
+    <tr>
+      <td>Alice</td>
+      <td>30</td>
+    </tr>
+    <tr>
+      <td>Bob</td>
+      <td>25</td>
+    </tr>
+  </table>
+
+  <!-- first-row-not-header: first row looks like labels but is all td — must not become MD header -->
+  <h2>First Row Not Header</h2>
+  <table id="first-row-not-header">
+    <tr>
+      <td>Name</td>
+      <td>Score</td>
+    </tr>
+    <tr>
+      <td>Widget</td>
+      <td>42</td>
+    </tr>
+    <tr>
+      <td>Gadget</td>
+      <td>17</td>
+    </tr>
+  </table>
+
+  <!-- th-in-first-column: row headers only (mixed th/td first row) — not a column-header row -->
+  <h2>Th In First Column</h2>
+  <table id="th-in-first-column">
+    <tr>
+      <th>Name</th>
+      <td>Alice</td>
+    </tr>
+    <tr>
+      <th>Age</th>
+      <td>30</td>
+    </tr>
+  </table>
+
+  <!-- caption: caption preferred over nearby h* -->
+  <h2>Section Title</h2>
+  <table id="caption">
+    <caption>Sales Q1</caption>
+    <thead>
+      <tr>
+        <th>Product</th>
+        <th>Units</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td>Alpha</td>
+        <td>12</td>
+      </tr>
+      <tr>
+        <td>Beta</td>
+        <td>8</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <!-- aria-label-table: aria-label when no caption / nearby heading -->
+  <table id="aria-label-table" aria-label="Pricing table">
+    <thead>
+      <tr>
+        <th>Plan</th>
+        <th>Price</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td>Basic</td>
+        <td>9</td>
+      </tr>
+      <tr>
+        <td>Pro</td>
+        <td>29</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <!-- nearby-heading: classic preceding h1–h6 pairing -->
+  <h3>Nearby Heading Table</h3>
+  <table id="nearby-heading">
+    <thead>
+      <tr>
+        <th>City</th>
+        <th>Pop</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td>Oslo</td>
+        <td>700k</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <!-- summary-footer-row: median-style last body row is real data (wanted in export) -->
+  <h2>Summary Footer Row</h2>
+  <table id="summary-footer-row">
+    <thead>
+      <tr>
+        <th>Name</th>
+        <th>CMP Rs.</th>
+        <th>Count</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td>Example Labs</td>
+        <td>1949.90</td>
+        <td>1</td>
+      </tr>
+      <tr>
+        <td>Sample Corp</td>
+        <td>512.00</td>
+        <td>1</td>
+      </tr>
+      <tr>
+        <td>Median: 14 Co.</td>
+        <td>730.95</td>
+        <td></td>
+      </tr>
+    </tbody>
+  </table>
+
+  <!-- tfoot: explicit tfoot included after body in document order -->
+  <h2>Tfoot Totals</h2>
+  <table id="tfoot">
+    <thead>
+      <tr>
+        <th>Item</th>
+        <th>Qty</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td>Apples</td>
+        <td>3</td>
+      </tr>
+      <tr>
+        <td>Bananas</td>
+        <td>5</td>
+      </tr>
+    </tbody>
+    <tfoot>
+      <tr>
+        <th>Total</th>
+        <td>8</td>
+      </tr>
+    </tfoot>
+  </table>
+</body>
+</html>

@@ -19,6 +19,7 @@ import {
   unflashTable,
   clearAllHighlights,
   createDebouncedHighlight,
+  shouldIncludeTable,
   CONFIG
 } from '@/content/table-extractor';
 
@@ -543,7 +544,7 @@ describe('detectFirstRowIsHeader', () => {
     expect(detectFirstRowIsHeader(table)).toBe(true);
   });
 
-  it('should return true when first row has th cells', () => {
+  it('should return true when every cell in first row is th', () => {
     document.body.innerHTML = `
       <table>
         <tr><th>Name</th><th>Age</th></tr>
@@ -563,6 +564,62 @@ describe('detectFirstRowIsHeader', () => {
     `;
     const table = document.querySelector('table') as HTMLTableElement;
     expect(detectFirstRowIsHeader(table)).toBe(false);
+  });
+
+  it('should return false for mixed th/td first row (row headers)', () => {
+    document.body.innerHTML = `
+      <table>
+        <tr><th>Name</th><td>Alice</td></tr>
+        <tr><th>Age</th><td>30</td></tr>
+      </table>
+    `;
+    const table = document.querySelector('table') as HTMLTableElement;
+    expect(detectFirstRowIsHeader(table)).toBe(false);
+  });
+});
+
+describe('shouldIncludeTable', () => {
+  beforeEach(() => {
+    document.body.innerHTML = '';
+  });
+
+  it('should exclude role=presentation', () => {
+    document.body.innerHTML = `
+      <table role="presentation">
+        <tr><td>A</td><td>B</td></tr>
+        <tr><td>C</td><td>D</td></tr>
+      </table>
+    `;
+    const table = document.querySelector('table') as HTMLTableElement;
+    expect(shouldIncludeTable(table, [['A', 'B'], ['C', 'D']])).toBe(false);
+  });
+
+  it('should exclude role=none', () => {
+    document.body.innerHTML = `
+      <table role="none">
+        <tr><td>A</td><td>B</td></tr>
+        <tr><td>C</td><td>D</td></tr>
+      </table>
+    `;
+    const table = document.querySelector('table') as HTMLTableElement;
+    expect(shouldIncludeTable(table, [['A', 'B'], ['C', 'D']])).toBe(false);
+  });
+
+  it('should exclude 1x1 tables', () => {
+    document.body.innerHTML = `<table><tr><td>•</td></tr></table>`;
+    const table = document.querySelector('table') as HTMLTableElement;
+    expect(shouldIncludeTable(table, [['•']])).toBe(false);
+  });
+
+  it('should include normal multi-cell tables', () => {
+    document.body.innerHTML = `
+      <table>
+        <tr><th>A</th><th>B</th></tr>
+        <tr><td>1</td><td>2</td></tr>
+      </table>
+    `;
+    const table = document.querySelector('table') as HTMLTableElement;
+    expect(shouldIncludeTable(table, [['A', 'B'], ['1', '2']])).toBe(true);
   });
 });
 
@@ -625,9 +682,9 @@ describe('extractTablesFromDocument', () => {
 
   it('should assign sequential IDs starting from 0', () => {
     document.body.innerHTML = `
-      <table><tr><td>A</td></tr></table>
-      <table><tr><td>B</td></tr></table>
-      <table><tr><td>C</td></tr></table>
+      <table><tr><td>A</td><td>1</td></tr></table>
+      <table><tr><td>B</td><td>2</td></tr></table>
+      <table><tr><td>C</td><td>3</td></tr></table>
     `;
     const result = extractTablesFromDocument();
     expect(result[0].id).toBe(0);
@@ -637,8 +694,8 @@ describe('extractTablesFromDocument', () => {
 
   it('should store table ID in dataset', () => {
     document.body.innerHTML = `
-      <table><tr><td>A</td></tr></table>
-      <table><tr><td>B</td></tr></table>
+      <table><tr><td>A</td><td>1</td></tr></table>
+      <table><tr><td>B</td><td>2</td></tr></table>
     `;
     extractTablesFromDocument();
     const tables = document.querySelectorAll('table');
@@ -646,12 +703,23 @@ describe('extractTablesFromDocument', () => {
     expect(tables[1].dataset.tableId).toBe('1');
   });
 
+  it('should skip role=presentation and 1x1 decorative tables', () => {
+    document.body.innerHTML = `
+      <table role="presentation"><tr><td>Nav</td><td>Home</td></tr></table>
+      <table><tr><td>•</td></tr></table>
+      <table><tr><td>Keep</td><td>Me</td></tr></table>
+    `;
+    const result = extractTablesFromDocument();
+    expect(result).toHaveLength(1);
+    expect(result[0].data).toEqual([['Keep', 'Me']]);
+  });
+
   it('should skip tables with no data rows', () => {
     document.body.innerHTML = `
       <h1>Empty Table</h1>
       <table></table>
       <h1>Valid Table</h1>
-      <table><tr><td>Data</td></tr></table>
+      <table><tr><td>Data</td><td>1</td></tr></table>
     `;
     const result = extractTablesFromDocument();
     expect(result).toHaveLength(1);
@@ -661,11 +729,11 @@ describe('extractTablesFromDocument', () => {
   it('should extract multiple tables with their headings', () => {
     document.body.innerHTML = `
       <h1>First Table</h1>
-      <table><tr><td>A</td></tr></table>
+      <table><tr><td>A</td><td>1</td></tr></table>
       <h2>Second Table</h2>
-      <table><tr><td>B</td></tr></table>
+      <table><tr><td>B</td><td>2</td></tr></table>
       <h3>Third Table</h3>
-      <table><tr><td>C</td></tr></table>
+      <table><tr><td>C</td><td>3</td></tr></table>
     `;
     const result = extractTablesFromDocument();
     expect(result).toHaveLength(3);
@@ -675,7 +743,7 @@ describe('extractTablesFromDocument', () => {
   it('should trim whitespace from headings', () => {
     document.body.innerHTML = `
       <h1>  Heading with spaces  </h1>
-      <table><tr><td>Data</td></tr></table>
+      <table><tr><td>Data</td><td>1</td></tr></table>
     `;
     const result = extractTablesFromDocument();
     expect(result[0].heading).toBe('Heading with spaces');
@@ -687,7 +755,7 @@ describe('extractTablesFromDocument', () => {
       <div>
         <section>
           <article>
-            <table><tr><td>Nested</td></tr></table>
+            <table><tr><td>Nested</td><td>Cell</td></tr></table>
           </article>
         </section>
       </div>
@@ -695,6 +763,31 @@ describe('extractTablesFromDocument', () => {
     const result = extractTablesFromDocument();
     expect(result).toHaveLength(1);
     expect(result[0].heading).toBe('Main Section');
+  });
+
+  it('should not smash nested table text into parent cell', () => {
+    document.body.innerHTML = `
+      <h1>Outer</h1>
+      <table id="outer">
+        <tr><th>L</th><th>D</th></tr>
+        <tr>
+          <td>Row</td>
+          <td>
+            <table id="inner">
+              <tr><th>A</th><th>B</th></tr>
+              <tr><td>1</td><td>2</td></tr>
+            </table>
+          </td>
+        </tr>
+      </table>
+    `;
+    const outer = document.getElementById('outer') as HTMLTableElement;
+    expect(extractTableData(outer)).toEqual([
+      ['L', 'D'],
+      ['Row', ''],
+    ]);
+    const result = extractTablesFromDocument();
+    expect(result).toHaveLength(2);
   });
 
   it('should handle tables with headings inside the table', () => {
