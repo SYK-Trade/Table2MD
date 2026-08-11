@@ -203,7 +203,8 @@ There is no Playwright/e2e suite and no GitHub Actions CI in this repo. Use auto
 4. **Highlighting**: Hover over table items in popup, verify yellow outline appears on page
 5. **Preferences**: Enable/disable preferences, reload page, verify selections persist
 6. **Download / Copy**: Download markdown and copy Markdown/CSV; verify format and content
-7. **Edge Cases**: Test on pages with no tables, nested tables, empty tables
+7. **Preferences UI**: Domain save, custom URL pattern builder, manage/clear preferences
+8. **Edge Cases**: Test on pages with no tables, nested tables, empty tables
 
 ## Common Patterns
 

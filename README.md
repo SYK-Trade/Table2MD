@@ -3,10 +3,11 @@
     <img src="extension/logo.png" alt="Table2MD Logo" width="80" height="80" style="vertical-align: middle; margin-right: 16px;">
   </a>
 
-  **Table2MD** - A Chrome Extension (Manifest V3) that extracts tables and their associated headings from webpages and exports them to Markdown files.
+  **Table2MD** — A Chrome Extension (Manifest V3) that extracts tables and their associated headings from webpages and exports them to Markdown or CSV.
 </div>
 
 ## Table of Contents
+
 - [Features](#features)
 - [User Guide](#user-guide)
   - [Installation](#installation)
@@ -25,12 +26,15 @@
 
 | Feature | Description |
 | ------- | ----------- |
-| **Table Extraction** | Automatically detects and extracts all HTML tables from the current page |
-| **Heading Detection** | Smartly pairs tables with their nearest preceding headings for context |
-| **Live Selection** | Choose exactly which tables you want to export using a simple checkbox interface |
-| **Visual Highlighting** | Hover over a table in the extension popup to see it highlighted with a yellow outline on the webpage |
-| **Persistent Preferences** | Save your table selections per domain so they remain consistent across page reloads |
-| **Markdown Export** | Download selected tables as a single, well-formatted Markdown file |
+| **Table Extraction** | Detects HTML tables on the current page |
+| **Heading Detection** | Pairs tables with their nearest preceding headings for context |
+| **Live Selection** | Choose exactly which tables to export with checkboxes (Select All supported) |
+| **Visual Highlighting** | Hover a table in the popup to highlight it on the page (yellow outline / flash) |
+| **Copy** | Copy selected tables to the clipboard as **Markdown** or **CSV** |
+| **Download** | Download selected tables as a **`.md`** or **`.csv`** file (filename from page title) |
+| **Domain Preferences** | Optionally save table selections for the current domain across visits |
+| **URL Pattern Preferences** | Build custom URL patterns with wildcards and save selections for matching pages |
+| **Manage Preferences** | View, switch between domain/pattern prefs, and clear saved preferences from the popup |
 
 ---
 
@@ -38,28 +42,30 @@
 
 ### Installation
 
-> 💡 **Note**: End users do **not** need Node.js or the entire source code repository. You only need the pre-compiled `extension/` folder!
+> End users do **not** need Node.js if they use the pre-built `extension/` folder from the repo.
 
-#### Option 1: Pre-built Package (For End Users)
+#### Option 1: Pre-built `extension/` folder
 
-1. Download the latest release `.zip` (or download/extract just the pre-built `extension/` folder).
-2. Open Google Chrome (or any Chromium browser like Edge or Brave).
-3. Navigate to `chrome://extensions/`.
-4. Enable **Developer mode** using the toggle switch in the top-right corner.
-5. Click **Load unpacked** and select the `extension/` folder.
+1. Get the `extension/` folder from this repository.
+2. Open Chrome (or Edge/Brave) → `chrome://extensions/`.
+3. Enable **Developer mode** (top-right).
+4. Click **Load unpacked** and select the `extension/` folder (it must contain `manifest.json`).
 
-#### Option 2: Build from Source (For Developers)
+#### Option 2: Build from source
 
-If you are modifying the code or contributing, follow the steps in the [Developer Guide](#developer-guide) to clone the repository, install dependencies, and build the extension.
+Follow the [Developer Guide](#developer-guide) to install dependencies, build, and load `extension/`.
 
 ### How to Use
 
-1. Navigate to any webpage containing data tables.
-2. Click the **Table2MD** extension icon in your browser toolbar.
-3. Select or deselect tables using the checkboxes in the popup interface.
-4. Hover over any table item in the popup to highlight its exact location on the webpage.
-5. *(Optional)* Toggle "Save selection for this domain" to persist your choices across reloads.
-6. Click **Download Markdown** to save the formatted markdown file to your computer.
+1. Open a webpage that contains tables.
+2. Click the **Table2MD** icon in the toolbar.
+3. Select or deselect tables in the popup (use **Select All** if needed).
+4. Hover a table row in the popup to highlight it on the page.
+5. **Copy** or **Download**, then choose **Markdown** or **CSV**.
+6. *(Optional)* Under **Save selection for**:
+   - **This domain** — remember selections for this hostname.
+   - **Custom URL pattern** — click URL segments to turn them into `*` wildcards, preview the pattern, then save.
+7. *(Optional)* Open **Manage saved preferences** to review or clear domain/pattern prefs.
 
 ---
 
@@ -69,70 +75,68 @@ If you are modifying the code or contributing, follow the steps in the [Develope
 
 ```text
 Table2MD/
-├── src/                  # Source TypeScript files (Single Source of Truth - Edit these!)
-│   ├── background/       # Extension service worker
-│   ├── content/          # Content scripts (DOM extraction & table highlighting)
-│   ├── popup/            # Popup UI logic & styling
-│   └── manifest.json     # Extension Manifest V3 metadata
-├── extension/            # Compiled distribution files (Do NOT edit manually)
-├── esbuild.config.js     # Build pipeline script
-└── package.json          # Dependencies & test/build scripts
+├── src/                  # TypeScript source (edit these)
+│   ├── background/       # Service worker
+│   ├── content/          # DOM extraction & highlighting
+│   ├── popup/            # Popup UI, utils, styles
+│   ├── assets/           # Icons
+│   └── manifest.json     # Manifest V3 metadata
+├── extension/            # Built output (do not edit by hand)
+├── scripts/              # Debug helpers
+├── tests/                # Vitest unit, integration, performance tests
+├── esbuild.config.js     # Build pipeline
+└── package.json
 ```
 
-> ⚠️ **Important**: Source code lives exclusively in `src/`. Built outputs in `extension/` are compiled via `esbuild`. Do not edit files inside `extension/` directly.
+> Source of truth is `src/`. Rebuild after changes; do not hand-edit `extension/*.js`.
 
 ### Prerequisites & Setup
 
-- **Node.js**: v18 or higher recommended
-- **Package Manager**: `npm` (or `bun`)
+- **Node.js** v18+ recommended  
+- **npm** (or bun for install; use npm/npx for tests—see below)
 
-Install dependencies:
 ```bash
 npm install
 ```
 
 ### Build Commands
 
-- **Build Output**: Compiles TypeScript from `src/` to `extension/`
-  ```bash
-  npm run build
-  ```
+```bash
+# One-shot build → extension/
+npm run build
 
-- **Watch Mode**: Rebuilds automatically on changes in `src/`
-  ```bash
-  npm run dev
-  ```
+# Rebuild on change
+npm run dev
+```
 
 ### Loading Extension in Chrome
 
-1. Run the build command (`npm run build` or `npm run dev`).
-2. Open Chrome and navigate to `chrome://extensions/`.
-3. Enable **Developer mode** (top right).
-4. Click **Load unpacked** and select the `extension/` directory.
-5. After updating code in `src/`, reload the extension on the `chrome://extensions/` page (or press `Ctrl+R` / `Cmd+R`).
+1. `npm run build` (or `npm run dev`).
+2. `chrome://extensions/` → **Developer mode** → **Load unpacked** → select `extension/`.
+3. After code changes, rebuild (if not watching) and click the extension **Reload** button (`Ctrl+R` / `Cmd+R` on the extensions page).
 
 ### Running Tests
 
-- **Unit Tests**:
-  ```bash
-  npm test
-  ```
-- **Test Coverage**:
-  ```bash
-  npm run test:coverage
-  ```
-- **Integration Tests**:
-  ```bash
-  npm run test:integration
-  ```
-- **Run All Tests**:
-  ```bash
-  npm run test:all
-  ```
+```bash
+# Unit tests
+npm test
+
+# Coverage
+npm run test:coverage
+
+# Integration tests (mocked Chrome APIs)
+npm run test:integration
+
+# Unit + integration
+npm run test:all
+```
+
+> Do **not** use `bun test` for this repo—it uses Bun’s native runner. Prefer `npm test` / `npx vitest run`.
 
 ### Tech Stack
 
-- **Manifest Version**: V3 (`activeTab`, `scripting`, `storage`)
-- **Language**: TypeScript
-- **Bundler**: esbuild
-- **Testing**: Vitest, JSDOM, Sinon-Chrome
+- **Manifest:** V3 (`activeTab`, `scripting`, `storage`, host access for sites you visit)
+- **Language:** TypeScript
+- **Bundler:** esbuild
+- **Testing:** Vitest, JSDOM, Sinon-Chrome
+- **Preferences storage:** `chrome.storage.sync`
