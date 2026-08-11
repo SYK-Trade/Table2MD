@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>P0 Gallery — multi-row headers and br labels</title>
+</head>
+<body>
+  <!-- multi-row-thead: multi-row thead (labels + units) merges into one MD header row -->
+  <h2>Multi-row Thead</h2>
+  <table id="multi-row-thead">
+    <thead>
+      <tr>
+        <th rowspan="2">S.No.</th>
+        <th rowspan="2">Name</th>
+        <th>CMP</th>
+        <th>OPM</th>
+        <th>EPS Var 3Yrs</th>
+        <th rowspan="2">Debt / Eq</th>
+      </tr>
+      <tr>
+        <th>Rs.</th>
+        <th>%</th>
+        <th>%</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td>1.</td>
+        <td>Example Labs</td>
+        <td>1949.90</td>
+        <td>28.98</td>
+        <td>29.64</td>
+        <td>0.08</td>
+      </tr>
+      <tr>
+        <td>2.</td>
+        <td>Sample Corp</td>
+        <td>512.00</td>
+        <td>15.10</td>
+        <td>8.22</td>
+        <td>0.41</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <!-- br-in-headers: br inside header cells becomes space-separated labels (CMP Rs.) -->
+  <h2>BR in Headers</h2>
+  <table id="br-in-headers">
+    <thead>
+      <tr>
+        <th>Name</th>
+        <th>CMP<br>Rs.</th>
+        <th>OPM<br>%</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td>Widget Co</td>
+        <td>100.50</td>
+        <td>20</td>
+      </tr>
+      <tr>
+        <td>Gadget Inc</td>
+        <td>45.00</td>
+        <td>12</td>
+      </tr>
+    </tbody>
+  </table>
+</body>
+</html>

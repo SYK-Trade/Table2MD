@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>P0 Gallery — messy cell text</title>
+</head>
+<body>
+  <!-- whitespace-newlines: extra whitespace / newlines collapse to single-line cells -->
+  <h2>Whitespace Newlines</h2>
+  <table id="whitespace-newlines">
+    <thead>
+      <tr>
+        <th>  Label  </th>
+        <th>Value</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td>  padded  </td>
+        <td>line1
+        line2</td>
+      </tr>
+      <tr>
+        <td>multi
+
+        space</td>
+        <td>  ok  </td>
+      </tr>
+    </tbody>
+  </table>
+
+  <!-- pipe-in-cells: pipe characters in cell text must be escaped for GFM tables -->
+  <h2>Pipe in Cells</h2>
+  <table id="pipe-in-cells">
+    <thead>
+      <tr>
+        <th>Text</th>
+        <th>Note</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td>|Pipe|</td>
+        <td>a|b|c</td>
+      </tr>
+      <tr>
+        <td>plain</td>
+        <td>end|</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <!-- md-special-chars: emphasis markers and HTML entities (entities decode; * _ ` pass through) -->
+  <h2>MD Special Chars</h2>
+  <table id="md-special-chars">
+    <thead>
+      <tr>
+        <th>Kind</th>
+        <th>Value</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td>emphasis</td>
+        <td>*bold* and _italic_</td>
+      </tr>
+      <tr>
+        <td>code</td>
+        <td>`code`</td>
+      </tr>
+      <tr>
+        <td>entities</td>
+        <td>&lt;tag&gt; &amp; &quot;quote&quot;</td>
+      </tr>
+    </tbody>
+  </table>
+</body>
+</html>

@@ -180,7 +180,14 @@
       return "*";
     }).join("");
   }
-  function formatToMarkdown(tables) {
+  function escapeMarkdownCell(cell) {
+    return String(cell).replace(/[\r\n\u2028\u2029]+/g, " ").replace(/\s+/g, " ").trim().replace(/\|/g, "\\|");
+  }
+  function padRow(row, colCount) {
+    if (row.length >= colCount) return row.slice(0, colCount);
+    return [...row, ...Array(colCount - row.length).fill("")];
+  }
+  function formatToMarkdown(tables, options) {
     let markdown = "";
     tables.forEach((table, index) => {
       if (index > 0) {
@@ -190,13 +197,29 @@
 
 `;
       if (table.data.length > 0) {
-        const headerRow = table.data[0].map((cell) => String(cell).trim());
+        const useFirstRowAsHeader = options?.firstRowIsHeader ?? table.firstRowIsHeader ?? true;
+        const colCount = Math.max(...table.data.map((row) => row.length), 0);
+        let headerRow;
+        let bodyStartIndex;
+        if (useFirstRowAsHeader) {
+          headerRow = padRow(
+            table.data[0].map((cell) => escapeMarkdownCell(cell)),
+            colCount
+          );
+          bodyStartIndex = 1;
+        } else {
+          headerRow = Array.from({ length: colCount }, (_, i) => `Column ${i + 1}`);
+          bodyStartIndex = 0;
+        }
         markdown += `| ${headerRow.join(" | ")} |
 `;
         markdown += `| ${headerRow.map(() => "---").join(" | ")} |
 `;
-        for (let i = 1; i < table.data.length; i++) {
-          const row = table.data[i].map((cell) => String(cell).trim());
+        for (let i = bodyStartIndex; i < table.data.length; i++) {
+          const row = padRow(
+            table.data[i].map((cell) => escapeMarkdownCell(cell)),
+            colCount
+          );
           markdown += `| ${row.join(" | ")} |
 `;
         }
@@ -646,6 +669,11 @@ ${rows.join("\n")}`;
     await new Promise((resolve) => setTimeout(resolve, CONFIG.INJECTION_DELAY));
     return await tryPing().catch(() => false);
   }
+  function getMarkdownFormatOptions() {
+    const checkbox = document.getElementById("firstRowIsHeaderCheckbox");
+    if (!checkbox) return void 0;
+    return checkbox.checked ? void 0 : { firstRowIsHeader: false };
+  }
   function downloadFile(format) {
     if (selectedTables.size === 0) {
       return;
@@ -656,7 +684,7 @@ ${rows.join("\n")}`;
     let mimeType;
     let extension;
     if (format === "markdown") {
-      content = formatToMarkdown(selectedTablesData);
+      content = formatToMarkdown(selectedTablesData, getMarkdownFormatOptions());
       mimeType = "text/markdown";
       extension = "md";
     } else {
@@ -687,7 +715,7 @@ ${rows.join("\n")}`;
       let dataSize;
       let content;
       if (format === "markdown") {
-        content = formatToMarkdown(selectedTablesData);
+        content = formatToMarkdown(selectedTablesData, getMarkdownFormatOptions());
         dataSize = calculateDataSize(content);
       } else {
         const csvTables = formatToCSV(selectedTablesData);

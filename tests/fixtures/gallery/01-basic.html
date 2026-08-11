@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>P0 Gallery — basic grid cases</title>
+</head>
+<body>
+  <!-- empty-cells: empty / sparse cells must not break separator or column alignment -->
+  <h2>Empty Cells</h2>
+  <table id="empty-cells">
+    <thead>
+      <tr>
+        <th>A</th>
+        <th>B</th>
+        <th>C</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td>1</td>
+        <td></td>
+        <td>3</td>
+      </tr>
+      <tr>
+        <td></td>
+        <td>2</td>
+        <td></td>
+      </tr>
+    </tbody>
+  </table>
+
+  <!-- ragged-rows: rows with unequal cell counts (no spans) pad to a rectangle -->
+  <h2>Ragged Rows</h2>
+  <table id="ragged-rows">
+    <tr>
+      <th>Col1</th>
+      <th>Col2</th>
+      <th>Col3</th>
+    </tr>
+    <tr>
+      <td>A</td>
+      <td>B</td>
+    </tr>
+    <tr>
+      <td>C</td>
+    </tr>
+  </table>
+
+  <!-- trailing-empty-cols: explicit empty last columns must keep column count -->
+  <h2>Trailing Empty Columns</h2>
+  <table id="trailing-empty-cols">
+    <thead>
+      <tr>
+        <th>Name</th>
+        <th>Value</th>
+        <th></th>
+        <th></th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td>Alpha</td>
+        <td>10</td>
+        <td></td>
+        <td></td>
+      </tr>
+      <tr>
+        <td>Beta</td>
+        <td>20</td>
+        <td></td>
+        <td></td>
+      </tr>
+    </tbody>
+  </table>
+</body>
+</html>

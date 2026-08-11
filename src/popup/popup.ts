@@ -617,6 +617,18 @@ async function ensureContentScript(tabId: number): Promise<boolean> {
 }
 
 /**
+ * Reads the "First row is header" checkbox.
+ * When checked, per-table auto-detect applies (no global override).
+ * When unchecked, force all tables to treat the first row as data.
+ */
+function getMarkdownFormatOptions(): { firstRowIsHeader?: boolean } | undefined {
+  const checkbox = document.getElementById('firstRowIsHeaderCheckbox') as HTMLInputElement | null;
+  if (!checkbox) return undefined;
+  // Unchecked → force no header; checked → leave per-table detection
+  return checkbox.checked ? undefined : { firstRowIsHeader: false };
+}
+
+/**
  * Downloads the selected tables as a file in the specified format.
  * @param format - The format to download (markdown or csv)
  */
@@ -633,7 +645,7 @@ function downloadFile(format: CopyFormat): void {
   let extension: string;
 
   if (format === 'markdown') {
-    content = formatToMarkdown(selectedTablesData);
+    content = formatToMarkdown(selectedTablesData, getMarkdownFormatOptions());
     mimeType = 'text/markdown';
     extension = 'md';
   } else {
@@ -675,7 +687,7 @@ async function copyToClipboard(format: CopyFormat): Promise<void> {
     let content: string;
 
     if (format === 'markdown') {
-      content = formatToMarkdown(selectedTablesData);
+      content = formatToMarkdown(selectedTablesData, getMarkdownFormatOptions());
       dataSize = calculateDataSize(content);
     } else {
       const csvTables = formatToCSV(selectedTablesData);

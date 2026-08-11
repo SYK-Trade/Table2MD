@@ -15,7 +15,8 @@ tests/
 │   ├── popup-ui.test.ts
 │   ├── popup-pattern-builder.test.ts
 │   ├── property-based-patterns.test.ts
-│   └── content.extractor.test.ts
+│   ├── content.extractor.test.ts
+│   └── table-fixtures-p0.test.ts  # P0 golden MD export pipeline
 │
 ├── integration/              # Integration tests (Chrome API mocks)
 │   ├── setup.ts              # Integration setup (storage.sync + local)
@@ -27,9 +28,19 @@ tests/
 ├── performance/              # Large-dataset checks
 │   └── large-datasets.test.ts
 │
+├── TABLE_FIXTURES.md         # Fixture taxonomy (P0–P3) and golden strategy
+│
 └── fixtures/                 # Test fixtures
     ├── sample-tables.html    # Sample HTML page
-    └── test-data.ts          # Test data constants
+    ├── test-data.ts          # Shared TS fixtures / snippets
+    ├── p0-registry.ts        # P0 id → gallery file map
+    ├── gallery/              # Curated HTML tables (stable ids)
+    │   ├── 01-basic.html
+    │   ├── 02-headers.html
+    │   ├── 03-spans.html
+    │   └── 04-messy-text.html
+    └── expected/             # Golden Markdown per table id
+        └── <table-id>.md
 ```
 
 ## Running Tests
@@ -130,9 +141,46 @@ describe('StorageAPI', () => {
 
 ## Fixtures
 
+### P0 golden gallery (grid / GFM alignment)
+
+Curated corpus for **correctness** of extraction + Markdown export. Specs are
+hand-authored in the registry (`expectedGrid`, `expectedMarkdown`,
+`mustContain` / `mustNotContain`) — not snapshots of whatever the current code
+emits. Product logic is asserted against that contract.
+
+| Layer | Path |
+| ----- | ---- |
+| Taxonomy / checklist | `tests/TABLE_FIXTURES.md` |
+| **Intentional specs** | `tests/fixtures/p0-registry.ts` |
+| HTML gallery | `tests/fixtures/gallery/*.html` |
+| Golden Markdown (review copies of registry MD) | `tests/fixtures/expected/*.md` |
+| Automated tests | `tests/unit/table-fixtures-p0.test.ts` |
+
+Each fixture asserts:
+
+1. `extractTableData` equals hand-written `expectedGrid`
+2. Full `formatToMarkdown` equals hand-written `expectedMarkdown`
+3. Failure-mode probes (`mustContain` / `mustNotContain`)
+4. Stable MD column count
+5. Plus extra regression probes for multi-row headers, `<br>`, pipes, spans, padding
+
+Run only the P0 suite:
+
+```bash
+npx vitest run tests/unit/table-fixtures-p0.test.ts
+```
+
+Sync `expected/*.md` from the registry after you intentionally change a spec:
+
+```bash
+node scripts/generate-p0-goldens.mjs
+```
+
+Do **not** overwrite registry expectations from a live extract run to silence failures.
+
 ### Sample Tables HTML
 
-The `tests/fixtures/sample-tables.html` file contains various table structures:
+The `tests/fixtures/sample-tables.html` file contains various table structures for manual / ad-hoc checks:
 
 - Simple tables
 - Tables with headings

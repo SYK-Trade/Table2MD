@@ -322,6 +322,16 @@ body {
   display: block;
 }
 
+.export-options {
+  margin-bottom: 10px;
+}
+
+.export-option-label {
+  font-size: 12px;
+  font-weight: 400;
+  color: #666;
+}
+
 /* Footer Toolbar */
 .footer-toolbar {
   display: flex;

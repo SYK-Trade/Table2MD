@@ -297,14 +297,53 @@ export interface TableData {
   id: number;
   heading: string;
   data: string[][];
+  /** When false, first data row is body (not MD header). Default true when omitted. */
+  firstRowIsHeader?: boolean;
+}
+
+/**
+ * Options for Markdown formatting.
+ */
+export interface FormatMarkdownOptions {
+  /**
+   * Global override for whether the first row is a header.
+   * When undefined, uses each table's `firstRowIsHeader` (default true).
+   */
+  firstRowIsHeader?: boolean;
+}
+
+/**
+ * Escapes cell content for GitHub-flavored Markdown tables.
+ * Pipes break column boundaries; newlines/whitespace runs break row layout.
+ * @param cell - Raw cell text
+ * @returns Escaped single-line cell text
+ */
+export function escapeMarkdownCell(cell: string): string {
+  return String(cell)
+    .replace(/[\r\n\u2028\u2029]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/\|/g, '\\|');
+}
+
+/**
+ * Pads a row to the given column count with empty strings.
+ */
+function padRow(row: string[], colCount: number): string[] {
+  if (row.length >= colCount) return row.slice(0, colCount);
+  return [...row, ...Array(colCount - row.length).fill('')];
 }
 
 /**
  * Formats an array of tables into Markdown format.
  * @param tables - Array of table data objects
+ * @param options - Optional formatting overrides
  * @returns Markdown formatted string
  */
-export function formatToMarkdown(tables: TableData[]): string {
+export function formatToMarkdown(
+  tables: TableData[],
+  options?: FormatMarkdownOptions
+): string {
   let markdown = '';
 
   tables.forEach((table, index) => {
@@ -315,12 +354,33 @@ export function formatToMarkdown(tables: TableData[]): string {
     markdown += `## ${table.heading}\n\n`;
 
     if (table.data.length > 0) {
-      const headerRow = table.data[0].map(cell => String(cell).trim());
+      const useFirstRowAsHeader =
+        options?.firstRowIsHeader ?? table.firstRowIsHeader ?? true;
+
+      const colCount = Math.max(...table.data.map(row => row.length), 0);
+
+      let headerRow: string[];
+      let bodyStartIndex: number;
+
+      if (useFirstRowAsHeader) {
+        headerRow = padRow(
+          table.data[0].map(cell => escapeMarkdownCell(cell)),
+          colCount
+        );
+        bodyStartIndex = 1;
+      } else {
+        headerRow = Array.from({ length: colCount }, (_, i) => `Column ${i + 1}`);
+        bodyStartIndex = 0;
+      }
+
       markdown += `| ${headerRow.join(' | ')} |\n`;
       markdown += `| ${headerRow.map(() => '---').join(' | ')} |\n`;
 
-      for (let i = 1; i < table.data.length; i++) {
-        const row = table.data[i].map(cell => String(cell).trim());
+      for (let i = bodyStartIndex; i < table.data.length; i++) {
+        const row = padRow(
+          table.data[i].map(cell => escapeMarkdownCell(cell)),
+          colCount
+        );
         markdown += `| ${row.join(' | ')} |\n`;
       }
     }

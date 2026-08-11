@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>P0 Gallery — colspan / rowspan</title>
+</head>
+<body>
+  <!-- colspan-header: colspan in header row(s) expands to rectangular grid -->
+  <h2>Colspan Header</h2>
+  <table id="colspan-header">
+    <thead>
+      <tr>
+        <th colspan="2">Group A</th>
+        <th>Solo</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td>A1</td>
+        <td>A2</td>
+        <td>B</td>
+      </tr>
+      <tr>
+        <td>C1</td>
+        <td>C2</td>
+        <td>D</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <!-- rowspan-body: rowspan in body leaves empty covered cells so pipes stay aligned -->
+  <h2>Rowspan Body</h2>
+  <table id="rowspan-body">
+    <thead>
+      <tr>
+        <th>Category</th>
+        <th>Item</th>
+        <th>Qty</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td rowspan="2">Fruit</td>
+        <td>Apple</td>
+        <td>3</td>
+      </tr>
+      <tr>
+        <td>Banana</td>
+        <td>5</td>
+      </tr>
+      <tr>
+        <td>Veg</td>
+        <td>Carrot</td>
+        <td>2</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <!-- colspan-rowspan-mixed: spans in both header and body (compound expand) -->
+  <h2>Colspan Rowspan Mixed</h2>
+  <table id="colspan-rowspan-mixed">
+    <thead>
+      <tr>
+        <th colspan="2" rowspan="2">Corner</th>
+        <th>Top</th>
+      </tr>
+      <tr>
+        <th>Sub</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td>D</td>
+        <td>E</td>
+        <td>F</td>
+      </tr>
+    </tbody>
+  </table>
+</body>
+</html>

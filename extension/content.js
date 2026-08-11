@@ -29,36 +29,153 @@
   }
   function normalizeText(text) {
     if (!text) return "";
-    return text.replace(/[\u00A0\u200B\u200C\u200D\u2060\uFEFF]/g, " ").trim();
+    return text.replace(/[\u00A0\u200B\u200C\u200D\u2060\uFEFF]/g, " ").replace(/[\r\n\u2028\u2029]+/g, " ").replace(/\s+/g, " ").trim();
+  }
+  function parseSpan(value) {
+    if (!value) return 1;
+    const n = parseInt(value, 10);
+    return Number.isFinite(n) && n > 0 ? n : 1;
+  }
+  function getCellText(cell) {
+    const clone = cell.cloneNode(true);
+    clone.querySelectorAll("br").forEach((br) => {
+      br.replaceWith(document.createTextNode(" "));
+    });
+    return normalizeText(clone.textContent);
+  }
+  function countHeaderRows(table) {
+    const thead = table.tHead;
+    if (thead && thead.rows.length > 0) {
+      return thead.rows.length;
+    }
+    let count = 0;
+    for (const row of Array.from(table.rows)) {
+      const cells = Array.from(row.cells);
+      if (cells.length === 0) break;
+      if (cells.every((cell) => cell.tagName === "TH")) {
+        count += 1;
+      } else {
+        break;
+      }
+    }
+    return count;
+  }
+  function mergeHeaderRows(rows, headerRowCount) {
+    if (headerRowCount <= 1 || rows.length === 0) {
+      return rows;
+    }
+    const n = Math.min(headerRowCount, rows.length);
+    const colCount = Math.max(...rows.slice(0, n).map((row) => row.length), 0);
+    const merged = [];
+    for (let c = 0; c < colCount; c++) {
+      const parts = [];
+      for (let r = 0; r < n; r++) {
+        const val = (rows[r][c] ?? "").trim();
+        if (!val) continue;
+        if (parts[parts.length - 1] !== val) {
+          parts.push(val);
+        }
+      }
+      merged.push(parts.join(" "));
+    }
+    return [merged, ...rows.slice(n)];
   }
   function extractTableData(table) {
-    const rows = [];
-    const tableRows = table.querySelectorAll("tr");
-    tableRows.forEach((row) => {
-      const cells = [];
-      const tableCells = row.querySelectorAll("td, th");
-      tableCells.forEach((cell) => {
-        cells.push(normalizeText(cell.textContent));
-      });
-      if (cells.length > 0) {
-        rows.push(cells);
+    const tableRows = Array.from(table.rows);
+    if (tableRows.length === 0) return [];
+    const grid = [];
+    for (let rowIndex = 0; rowIndex < tableRows.length; rowIndex++) {
+      if (!grid[rowIndex]) {
+        grid[rowIndex] = [];
       }
-    });
-    return rows;
+      const row = tableRows[rowIndex];
+      const cells = Array.from(row.cells);
+      let colIndex = 0;
+      for (const cell of cells) {
+        while (grid[rowIndex][colIndex] !== void 0) {
+          colIndex++;
+        }
+        const colspan = parseSpan(cell.getAttribute("colspan"));
+        const rowspan = parseSpan(cell.getAttribute("rowspan"));
+        const text = getCellText(cell);
+        for (let r = 0; r < rowspan; r++) {
+          const targetRow = rowIndex + r;
+          if (!grid[targetRow]) {
+            grid[targetRow] = [];
+          }
+          for (let c = 0; c < colspan; c++) {
+            grid[targetRow][colIndex + c] = r === 0 && c === 0 ? text : "";
+          }
+        }
+        colIndex += colspan;
+      }
+    }
+    while (grid.length > 0 && grid[grid.length - 1].every((cell) => cell === void 0)) {
+      grid.pop();
+    }
+    if (grid.length === 0) return [];
+    const maxCols = Math.max(...grid.map((row) => row.length), 0);
+    const rows = [];
+    for (const row of grid) {
+      const normalized = [];
+      let hasContent = false;
+      for (let c = 0; c < maxCols; c++) {
+        const value = row[c] ?? "";
+        if (value !== "") hasContent = true;
+        normalized.push(value === void 0 ? "" : value);
+      }
+      if (row.some((cell) => cell !== void 0) || hasContent) {
+        rows.push(normalized);
+      }
+    }
+    return mergeHeaderRows(rows, countHeaderRows(table));
+  }
+  function detectFirstRowIsHeader(table) {
+    const thead = table.tHead;
+    if (thead && thead.rows.length > 0) {
+      return true;
+    }
+    const firstRow = table.rows[0];
+    if (!firstRow) return true;
+    return Array.from(firstRow.cells).some((cell) => cell.tagName === "TH");
+  }
+  function resolveTableHeading(table, headings) {
+    const caption = table.caption;
+    if (caption) {
+      const captionText = normalizeText(caption.textContent);
+      if (captionText) return captionText;
+    }
+    const ariaLabel = normalizeText(table.getAttribute("aria-label"));
+    if (ariaLabel) return ariaLabel;
+    const labelledBy = table.getAttribute("aria-labelledby");
+    if (labelledBy) {
+      const ids = labelledBy.trim().split(/\s+/).filter(Boolean);
+      const parts = [];
+      for (const id of ids) {
+        const el = document.getElementById(id);
+        const text = normalizeText(el?.textContent);
+        if (text) parts.push(text);
+      }
+      if (parts.length > 0) return parts.join(" ");
+    }
+    const heading = findClosestHeading(table, headings);
+    const headingText = normalizeText(heading?.textContent);
+    if (headingText) return headingText;
+    return "Untitled Table";
   }
   function extractTablesFromDocument() {
     const tables = [];
     const allTables = document.querySelectorAll("table");
     const headings = buildHeadingCache();
     allTables.forEach((table, index) => {
-      const heading = findClosestHeading(table, headings);
       const tableData = extractTableData(table);
       if (tableData.length > 0) {
         table.dataset.tableId = String(index);
         tables.push({
           id: index,
-          heading: normalizeText(heading?.textContent) || "Untitled Table",
-          data: tableData
+          heading: resolveTableHeading(table, headings),
+          data: tableData,
+          firstRowIsHeader: detectFirstRowIsHeader(table)
         });
       }
     });

@@ -9,6 +9,10 @@ import {
   findClosestHeading,
   extractTableData,
   extractTablesFromDocument,
+  resolveTableHeading,
+  detectFirstRowIsHeader,
+  countHeaderRows,
+  mergeHeaderRows,
   getTableById,
   injectFlashStyles,
   flashTable,
@@ -282,7 +286,7 @@ describe('extractTableData', () => {
     expect(result).toEqual([['A', 'B'], ['C', 'D']]);
   });
 
-  it('should handle rows with different column counts', () => {
+  it('should pad rows with different column counts to a rectangle', () => {
     document.body.innerHTML = `
       <table>
         <tr><td>A</td><td>B</td><td>C</td></tr>
@@ -292,7 +296,7 @@ describe('extractTableData', () => {
     `;
     const table = document.querySelector('table') as HTMLTableElement;
     const result = extractTableData(table);
-    expect(result).toEqual([['A', 'B', 'C'], ['D', 'E'], ['F']]);
+    expect(result).toEqual([['A', 'B', 'C'], ['D', 'E', ''], ['F', '', '']]);
   });
 
   it('should handle single cell table', () => {
@@ -318,7 +322,7 @@ describe('extractTableData', () => {
     expect(result).toEqual([['<Test>', '"Quote"'], ['Amp&', "'apos'"]]);
   });
 
-  it('should handle tables with colspan (extracts cells separately)', () => {
+  it('should expand colspan into empty covered cells', () => {
     document.body.innerHTML = `
       <table>
         <tr><td colspan="2">A</td><td>B</td></tr>
@@ -327,11 +331,13 @@ describe('extractTableData', () => {
     `;
     const table = document.querySelector('table') as HTMLTableElement;
     const result = extractTableData(table);
-    // Note: colspan is not expanded, cells are extracted as-is
-    expect(result[0]).toEqual(['A', 'B']);
+    expect(result).toEqual([
+      ['A', '', 'B'],
+      ['C', 'D', 'E']
+    ]);
   });
 
-  it('should handle tables with rowspan', () => {
+  it('should expand rowspan into empty covered cells', () => {
     document.body.innerHTML = `
       <table>
         <tr><td rowspan="2">A</td><td>B</td></tr>
@@ -340,9 +346,223 @@ describe('extractTableData', () => {
     `;
     const table = document.querySelector('table') as HTMLTableElement;
     const result = extractTableData(table);
-    // Note: rowspan is not expanded
-    expect(result[0]).toEqual(['A', 'B']);
-    expect(result[1]).toEqual(['C']);
+    expect(result).toEqual([
+      ['A', 'B'],
+      ['', 'C']
+    ]);
+  });
+
+  it('should expand combined colspan and rowspan', () => {
+    document.body.innerHTML = `
+      <table>
+        <tr><td colspan="2" rowspan="2">A</td><td>B</td></tr>
+        <tr><td>C</td></tr>
+        <tr><td>D</td><td>E</td><td>F</td></tr>
+      </table>
+    `;
+    const table = document.querySelector('table') as HTMLTableElement;
+    const result = extractTableData(table);
+    expect(result).toEqual([
+      ['A', '', 'B'],
+      ['', '', 'C'],
+      ['D', 'E', 'F']
+    ]);
+  });
+
+  it('should collapse newlines from multi-line header cells', () => {
+    document.body.innerHTML = `
+      <table>
+        <tr><th>CMP<br>Rs.</th><th>OPM<br>%</th></tr>
+        <tr><td>100</td><td>20</td></tr>
+      </table>
+    `;
+    const table = document.querySelector('table') as HTMLTableElement;
+    const result = extractTableData(table);
+    expect(result[0][0]).toBe('CMP Rs.');
+    expect(result[0][1]).toBe('OPM %');
+    expect(result[1]).toEqual(['100', '20']);
+  });
+
+  it('should merge multi-row thead labels into one header row', () => {
+    // Financial-site style: stacked unit labels under metric names
+    document.body.innerHTML = `
+      <table>
+        <thead>
+          <tr>
+            <th rowspan="2">S.No.</th>
+            <th rowspan="2">Name</th>
+            <th>CMP</th>
+            <th>OPM</th>
+            <th>EPS Var 3Yrs</th>
+            <th rowspan="2">Debt / Eq</th>
+          </tr>
+          <tr>
+            <th>Rs.</th>
+            <th>%</th>
+            <th>%</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>1.</td>
+            <td>Dr Lal Pathlabs</td>
+            <td>1949.90</td>
+            <td>28.98</td>
+            <td>29.64</td>
+            <td>0.08</td>
+          </tr>
+        </tbody>
+      </table>
+    `;
+    const table = document.querySelector('table') as HTMLTableElement;
+    const result = extractTableData(table);
+    expect(result).toHaveLength(2);
+    expect(result[0]).toEqual([
+      'S.No.',
+      'Name',
+      'CMP Rs.',
+      'OPM %',
+      'EPS Var 3Yrs %',
+      'Debt / Eq'
+    ]);
+    expect(result[1]).toEqual([
+      '1.',
+      'Dr Lal Pathlabs',
+      '1949.90',
+      '28.98',
+      '29.64',
+      '0.08'
+    ]);
+  });
+});
+
+describe('countHeaderRows / mergeHeaderRows', () => {
+  beforeEach(() => {
+    document.body.innerHTML = '';
+  });
+
+  it('should count thead rows', () => {
+    document.body.innerHTML = `
+      <table>
+        <thead>
+          <tr><th>A</th></tr>
+          <tr><th>B</th></tr>
+        </thead>
+        <tbody><tr><td>1</td></tr></tbody>
+      </table>
+    `;
+    const table = document.querySelector('table') as HTMLTableElement;
+    expect(countHeaderRows(table)).toBe(2);
+  });
+
+  it('should merge stacked header labels without duplicating rowspan text', () => {
+    const rows = [
+      ['Name', 'CMP', 'Debt'],
+      ['', 'Rs.', '']
+    ];
+    expect(mergeHeaderRows(rows, 2)).toEqual([
+      ['Name', 'CMP Rs.', 'Debt']
+    ]);
+  });
+});
+
+describe('resolveTableHeading', () => {
+  beforeEach(() => {
+    document.body.innerHTML = '';
+  });
+
+  it('should prefer caption over nearby heading', () => {
+    document.body.innerHTML = `
+      <h1>Section Title</h1>
+      <table>
+        <caption>Sales Q1</caption>
+        <tr><td>A</td></tr>
+      </table>
+    `;
+    const table = document.querySelector('table') as HTMLTableElement;
+    const headings = buildHeadingCache();
+    expect(resolveTableHeading(table, headings)).toBe('Sales Q1');
+  });
+
+  it('should use aria-label when no caption', () => {
+    document.body.innerHTML = `
+      <table aria-label="Pricing table">
+        <tr><td>A</td></tr>
+      </table>
+    `;
+    const table = document.querySelector('table') as HTMLTableElement;
+    expect(resolveTableHeading(table, [])).toBe('Pricing table');
+  });
+
+  it('should use aria-labelledby target text', () => {
+    document.body.innerHTML = `
+      <span id="tbl-label">Inventory</span>
+      <table aria-labelledby="tbl-label">
+        <tr><td>A</td></tr>
+      </table>
+    `;
+    const table = document.querySelector('table') as HTMLTableElement;
+    expect(resolveTableHeading(table, [])).toBe('Inventory');
+  });
+
+  it('should fall through empty caption to heading', () => {
+    document.body.innerHTML = `
+      <h2>Fallback Heading</h2>
+      <table>
+        <caption>   </caption>
+        <tr><td>A</td></tr>
+      </table>
+    `;
+    const table = document.querySelector('table') as HTMLTableElement;
+    const headings = buildHeadingCache();
+    expect(resolveTableHeading(table, headings)).toBe('Fallback Heading');
+  });
+
+  it('should return Untitled Table when nothing matches', () => {
+    document.body.innerHTML = `
+      <table><tr><td>A</td></tr></table>
+    `;
+    const table = document.querySelector('table') as HTMLTableElement;
+    expect(resolveTableHeading(table, [])).toBe('Untitled Table');
+  });
+});
+
+describe('detectFirstRowIsHeader', () => {
+  beforeEach(() => {
+    document.body.innerHTML = '';
+  });
+
+  it('should return true when table has thead', () => {
+    document.body.innerHTML = `
+      <table>
+        <thead><tr><th>Name</th><th>Age</th></tr></thead>
+        <tbody><tr><td>Alice</td><td>30</td></tr></tbody>
+      </table>
+    `;
+    const table = document.querySelector('table') as HTMLTableElement;
+    expect(detectFirstRowIsHeader(table)).toBe(true);
+  });
+
+  it('should return true when first row has th cells', () => {
+    document.body.innerHTML = `
+      <table>
+        <tr><th>Name</th><th>Age</th></tr>
+        <tr><td>Alice</td><td>30</td></tr>
+      </table>
+    `;
+    const table = document.querySelector('table') as HTMLTableElement;
+    expect(detectFirstRowIsHeader(table)).toBe(true);
+  });
+
+  it('should return false when first row is only td cells', () => {
+    document.body.innerHTML = `
+      <table>
+        <tr><td>Alice</td><td>30</td></tr>
+        <tr><td>Bob</td><td>25</td></tr>
+      </table>
+    `;
+    const table = document.querySelector('table') as HTMLTableElement;
+    expect(detectFirstRowIsHeader(table)).toBe(false);
   });
 });
 
@@ -364,6 +584,7 @@ describe('extractTablesFromDocument', () => {
     expect(result).toHaveLength(1);
     expect(result[0].heading).toBe('Untitled Table');
     expect(result[0].data).toEqual([['A', 'B']]);
+    expect(result[0].firstRowIsHeader).toBe(false);
   });
 
   it('should extract table with preceding heading', () => {
@@ -374,6 +595,32 @@ describe('extractTablesFromDocument', () => {
     const result = extractTablesFromDocument();
     expect(result).toHaveLength(1);
     expect(result[0].heading).toBe('Data Table');
+  });
+
+  it('should use caption as heading when present', () => {
+    document.body.innerHTML = `
+      <h1>Ignored Section</h1>
+      <table>
+        <caption>Employee List</caption>
+        <tr><th>Name</th></tr>
+        <tr><td>Alice</td></tr>
+      </table>
+    `;
+    const result = extractTablesFromDocument();
+    expect(result).toHaveLength(1);
+    expect(result[0].heading).toBe('Employee List');
+    expect(result[0].firstRowIsHeader).toBe(true);
+  });
+
+  it('should set firstRowIsHeader from th presence', () => {
+    document.body.innerHTML = `
+      <table>
+        <tr><th>A</th><th>B</th></tr>
+        <tr><td>1</td><td>2</td></tr>
+      </table>
+    `;
+    const result = extractTablesFromDocument();
+    expect(result[0].firstRowIsHeader).toBe(true);
   });
 
   it('should assign sequential IDs starting from 0', () => {

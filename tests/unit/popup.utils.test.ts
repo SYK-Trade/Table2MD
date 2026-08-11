@@ -11,6 +11,7 @@ import {
   parseUrlIntoSegments,
   buildPatternFromSegments,
   escapeHtml,
+  escapeMarkdownCell,
   formatToMarkdown,
   sanitizeFilename,
   getMatchingPatternTables,
@@ -349,6 +350,31 @@ describe('escapeHtml', () => {
   });
 });
 
+describe('escapeMarkdownCell', () => {
+  it('should escape pipe characters', () => {
+    expect(escapeMarkdownCell('a|b')).toBe('a\\|b');
+    expect(escapeMarkdownCell('|Pipe|')).toBe('\\|Pipe\\|');
+  });
+
+  it('should replace newlines with spaces', () => {
+    expect(escapeMarkdownCell('line1\nline2')).toBe('line1 line2');
+    expect(escapeMarkdownCell('a\r\nb\rc')).toBe('a b c');
+  });
+
+  it('should collapse runs of whitespace', () => {
+    expect(escapeMarkdownCell('CMP\n                  Rs.')).toBe('CMP Rs.');
+    expect(escapeMarkdownCell('  a   b  ')).toBe('a b');
+  });
+
+  it('should trim whitespace', () => {
+    expect(escapeMarkdownCell('  hello  ')).toBe('hello');
+  });
+
+  it('should handle empty string', () => {
+    expect(escapeMarkdownCell('')).toBe('');
+  });
+});
+
 describe('formatToMarkdown', () => {
   it('should format single table with header and one row', () => {
     const tables: TableData[] = [{
@@ -414,15 +440,53 @@ describe('formatToMarkdown', () => {
     expect(result).toContain('| --- | --- | --- |');
   });
 
-  it('should handle cells with special markdown characters', () => {
+  it('should escape pipes in markdown cells', () => {
     const tables: TableData[] = [{
       id: 1,
       heading: 'Special Chars',
       data: [['Text', 'Value'], ['|Pipe|', '[Link](url)']]
     }];
     const result = formatToMarkdown(tables);
-    expect(result).toContain('| |Pipe| |');
+    expect(result).toContain('| \\|Pipe\\| |');
     expect(result).toContain('| [Link](url) |');
+  });
+
+  it('should collapse newlines in markdown cells', () => {
+    const tables: TableData[] = [{
+      id: 1,
+      heading: 'Multiline',
+      data: [['Col'], ['line1\nline2\r\nline3']]
+    }];
+    const result = formatToMarkdown(tables);
+    expect(result).toContain('| line1 line2 line3 |');
+    expect(result).not.toMatch(/\| line1\n/);
+  });
+
+  it('should treat first row as body when firstRowIsHeader is false', () => {
+    const tables: TableData[] = [{
+      id: 1,
+      heading: 'Data Only',
+      data: [['Alice', '30'], ['Bob', '25']],
+      firstRowIsHeader: false
+    }];
+    const result = formatToMarkdown(tables);
+    expect(result).toContain('| Column 1 | Column 2 |');
+    expect(result).toContain('| --- | --- |');
+    expect(result).toContain('| Alice | 30 |');
+    expect(result).toContain('| Bob | 25 |');
+  });
+
+  it('should allow global firstRowIsHeader override', () => {
+    const tables: TableData[] = [{
+      id: 1,
+      heading: 'Override',
+      data: [['Name', 'Age'], ['Alice', '30']],
+      firstRowIsHeader: true
+    }];
+    const result = formatToMarkdown(tables, { firstRowIsHeader: false });
+    expect(result).toContain('| Column 1 | Column 2 |');
+    expect(result).toContain('| Name | Age |');
+    expect(result).toContain('| Alice | 30 |');
   });
 
   it('should handle empty cells', () => {

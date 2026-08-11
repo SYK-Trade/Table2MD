@@ -277,15 +277,28 @@ describe('popup.js Core Functions', () => {
       expect(result).toBe('## Empty Table\n\n');
     });
 
-    it('should handle cells with special markdown characters', () => {
+    it('should escape pipes in markdown cells', () => {
       const tables = [{
         id: 1,
         heading: 'Special Chars',
         data: [['Text', 'Value'], ['|Pipe|', '[Link](url)']]
       }];
       const result = formatToMarkdown(tables);
-      expect(result).toContain('| |Pipe| |');
+      expect(result).toContain('| \\|Pipe\\| |');
       expect(result).toContain('| [Link](url) |');
+    });
+
+    it('should use synthetic headers when firstRowIsHeader is false', () => {
+      const tables = [{
+        id: 1,
+        heading: 'Data',
+        data: [['a', 'b'], ['c', 'd']],
+        firstRowIsHeader: false
+      }];
+      const result = formatToMarkdown(tables);
+      expect(result).toContain('| Column 1 | Column 2 |');
+      expect(result).toContain('| a | b |');
+      expect(result).toContain('| c | d |');
     });
   });
 
