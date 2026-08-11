@@ -603,13 +603,13 @@ describe('getMatchingPatternTables', () => {
 });
 
 describe('formatToCSV', () => {
-  it('should format a simple table to CSV', () => {
+  it('should format a simple table to CSV with heading prefix', () => {
     const tables: TableData[] = [
       { id: 0, heading: 'Test', data: [['Name', 'Age'], ['Alice', '30'], ['Bob', '25']] }
     ];
     const result = formatToCSV(tables);
     expect(result).toHaveLength(1);
-    expect(result[0]).toBe('Name,Age\nAlice,30\nBob,25');
+    expect(result[0]).toBe('Test\nName,Age\nAlice,30\nBob,25');
   });
 
   it('should escape cells containing commas', () => {
@@ -617,7 +617,7 @@ describe('formatToCSV', () => {
       { id: 0, heading: 'Test', data: [['Name', 'Location'], ['Alice', 'New York, NY']] }
     ];
     const result = formatToCSV(tables);
-    expect(result[0]).toBe('Name,Location\nAlice,"New York, NY"');
+    expect(result[0]).toBe('Test\nName,Location\nAlice,"New York, NY"');
   });
 
   it('should escape double quotes by doubling them', () => {
@@ -625,7 +625,7 @@ describe('formatToCSV', () => {
       { id: 0, heading: 'Test', data: [['Quote'], ['She said "hello"']] }
     ];
     const result = formatToCSV(tables);
-    expect(result[0]).toBe('Quote\n"She said ""hello"""');
+    expect(result[0]).toBe('Test\nQuote\n"She said ""hello"""');
   });
 
   it('should escape cells containing newlines', () => {
@@ -633,7 +633,7 @@ describe('formatToCSV', () => {
       { id: 0, heading: 'Test', data: [['Text'], ['Line 1\nLine 2']] }
     ];
     const result = formatToCSV(tables);
-    expect(result[0]).toBe('Text\n"Line 1\nLine 2"');
+    expect(result[0]).toBe('Test\nText\n"Line 1\nLine 2"');
   });
 
   it('should return multiple CSV strings for multiple tables', () => {
@@ -643,8 +643,8 @@ describe('formatToCSV', () => {
     ];
     const result = formatToCSV(tables);
     expect(result).toHaveLength(2);
-    expect(result[0]).toBe('A\n1');
-    expect(result[1]).toBe('B\n2');
+    expect(result[0]).toBe('T1\nA\n1');
+    expect(result[1]).toBe('T2\nB\n2');
   });
 
   it('should trim whitespace from cells', () => {
@@ -652,7 +652,7 @@ describe('formatToCSV', () => {
       { id: 0, heading: 'Test', data: [['  A  ', '  B  '], ['  C  ', '  D  ']] }
     ];
     const result = formatToCSV(tables);
-    expect(result[0]).toBe('A,B\nC,D');
+    expect(result[0]).toBe('Test\nA,B\nC,D');
   });
 
   it('should handle empty cells', () => {
@@ -660,7 +660,7 @@ describe('formatToCSV', () => {
       { id: 0, heading: 'Test', data: [['A', 'B', 'C'], ['1', '', '3'], ['', '2', '']] }
     ];
     const result = formatToCSV(tables);
-    expect(result[0]).toBe('A,B,C\n1,,3\n,2,');
+    expect(result[0]).toBe('Test\nA,B,C\n1,,3\n,2,');
   });
 
   it('should handle table with only header row', () => {
@@ -668,17 +668,17 @@ describe('formatToCSV', () => {
       { id: 0, heading: 'Header Only', data: [['Col1', 'Col2', 'Col3']] }
     ];
     const result = formatToCSV(tables);
-    expect(result[0]).toBe('Col1,Col2,Col3');
+    expect(result[0]).toBe('Header Only\nCol1,Col2,Col3');
   });
 
-  it('should handle empty table data', () => {
+  it('should handle empty table data (heading only)', () => {
     const tables: TableData[] = [{
       id: 0,
       heading: 'Empty Table',
       data: []
     }];
     const result = formatToCSV(tables);
-    expect(result[0]).toBe('');
+    expect(result[0]).toBe('Empty Table\n');
   });
 });
 

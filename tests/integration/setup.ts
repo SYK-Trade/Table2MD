@@ -9,16 +9,20 @@ import { createMockChromeAPI } from '../unit/helpers/chrome-mock';
 // Create a fresh mock Chrome API for integration tests
 const mockChromeAPI = createMockChromeAPI();
 
+// Shared storage mock for local + sync (production code uses chrome.storage.sync)
+const storageArea = {
+  get: mockChromeAPI.storage.get,
+  set: mockChromeAPI.storage.set,
+  remove: mockChromeAPI.storage.remove,
+  clear: vi.fn((callback?: () => void) => callback?.()),
+};
+
 // Override global chrome with our mock
 (global.chrome as any) = {
   runtime: mockChromeAPI.runtime,
   storage: {
-    local: {
-      get: mockChromeAPI.storage.get,
-      set: mockChromeAPI.storage.set,
-      remove: mockChromeAPI.storage.remove,
-      clear: vi.fn((callback) => callback?.()),
-    },
+    local: storageArea,
+    sync: storageArea,
   },
   tabs: {
     query: mockChromeAPI.tabs.query,

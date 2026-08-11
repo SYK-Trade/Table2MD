@@ -1,29 +1,31 @@
 # Table2MD Testing Documentation
 
-This directory contains the complete test suite for the Table2MD browser extension.
+This directory contains the automated test suite for the Table2MD browser extension.
 
 ## Test Structure
 
 ```
 tests/
-├── unit/                      # Unit tests for pure functions
-│   ├── setup.ts              # Global test setup
+├── unit/                      # Unit tests for pure functions and UI helpers
+│   ├── setup.ts              # Global test setup (jsdom + chrome mocks)
 │   ├── helpers/
-│   │   └── chrome-mock.ts    # Chrome API mocks
+│   │   └── chrome-mock.ts    # Chrome API mock factory
 │   ├── popup.utils.test.ts   # Tests for popup utilities
-│   └── content.extractor.test.ts # Tests for content script
+│   ├── popup-core.test.ts
+│   ├── popup-ui.test.ts
+│   ├── popup-pattern-builder.test.ts
+│   ├── property-based-patterns.test.ts
+│   └── content.extractor.test.ts
 │
-├── integration/              # Integration tests
-│   ├── setup.ts              # Integration test setup
+├── integration/              # Integration tests (Chrome API mocks)
+│   ├── setup.ts              # Integration setup (storage.sync + local)
 │   ├── storage.test.ts       # Chrome storage operations
 │   ├── messaging.test.ts     # Message passing
+│   ├── scripting.test.ts     # Script injection
 │   └── preferences.test.ts   # Preference management
 │
-├── e2e/                      # End-to-end tests
-│   ├── basic-extraction.spec.ts
-│   ├── preferences.spec.ts
-│   ├── pattern-builder.spec.ts
-│   └── download.spec.ts
+├── performance/              # Large-dataset checks
+│   └── large-datasets.test.ts
 │
 └── fixtures/                 # Test fixtures
     ├── sample-tables.html    # Sample HTML page
@@ -52,10 +54,19 @@ npm run test:coverage
 npm run test:integration
 ```
 
-### E2E Tests Only
-```bash
-npm run test:e2e
-```
+> **Note:** Do not use `bun test` — it uses Bun’s native runner. Use `npm test` or `npx vitest run`.
+
+## What is (and is not) covered
+
+| Layer | Status |
+|-------|--------|
+| Unit (utils, extractor, popup helpers) | Yes — Vitest + jsdom |
+| Integration (storage, messaging, scripting, prefs) | Yes — mocked Chrome APIs |
+| Performance (large tables) | Yes — `tests/performance/` |
+| Browser e2e (Playwright) | Not in this repo |
+| CI (GitHub Actions) | Not configured |
+
+Production storage uses `chrome.storage.sync`. Test setup mocks both `storage.local` and `storage.sync`.
 
 ## Test Coverage Goals
 
@@ -80,7 +91,7 @@ Unit tests should be placed in `tests/unit/` and follow these conventions:
 Example:
 ```typescript
 import { describe, it, expect } from 'vitest';
-import { extractDomain } from '@/src/popup/utils';
+import { extractDomain } from '@/popup/utils';
 
 describe('extractDomain', () => {
   it('should extract domain from URL', () => {
@@ -95,11 +106,12 @@ describe('extractDomain', () => {
 
 ### Integration Tests
 
-Integration tests test multiple components working together:
+Integration tests exercise multiple components with injected Chrome mocks:
 
 ```typescript
 import { describe, it, expect, beforeEach } from 'vitest';
-import { StorageAPI } from '@/src/popup/chrome-api';
+import { StorageAPI } from '@/popup/chrome-api';
+import { mockChromeAPI } from './setup';
 
 describe('StorageAPI', () => {
   let storage: StorageAPI;
@@ -113,23 +125,6 @@ describe('StorageAPI', () => {
     const result = await storage.get('key');
     expect(result.key).toBe('value');
   });
-});
-```
-
-### E2E Tests
-
-E2E tests use Playwright to test the extension in a real browser:
-
-```typescript
-import { test, expect } from '@playwright/test';
-
-test('should extract tables', async ({ page }) => {
-  await page.goto('http://localhost:8080/sample-tables.html');
-
-  const popup = await context.newPage();
-  await popup.goto(`chrome-extension://${extensionId}/popup.html`);
-
-  await expect(popup.locator('.table-preview')).toHaveCountGreaterThan(0);
 });
 ```
 
@@ -149,32 +144,13 @@ The `tests/fixtures/sample-tables.html` file contains various table structures:
 
 ### Test Data
 
-The `tests/fixtures/test-data.ts` file exports test data:
-
-```typescript
-import { sampleTables, expectedMarkdown, testUrls } from './fixtures/test-data';
-```
-
-## CI/CD
-
-Tests run automatically on push/PR to main/dev branches via GitHub Actions.
-
-The workflow includes:
-1. Unit tests with coverage reporting
-2. Integration tests
-3. E2E tests with Playwright
-4. Test result artifacts
+The `tests/fixtures/test-data.ts` file exports shared fixtures (sample tables, URLs, expected markdown snippets).
 
 ## Debugging Tests
 
 ### Debug Unit Tests
 ```bash
-npm test -- --ui
-```
-
-### Debug E2E Tests
-```bash
-npm run test:e2e -- --debug
+npx vitest --ui
 ```
 
 ### Run Specific Test File
@@ -189,14 +165,14 @@ npm test -- --grep "should extract"
 
 ## Common Issues
 
-### E2E Tests Fail to Load Extension
-- Ensure `extension/manifest.json` exists
-- Check extension path in the E2E test setup
+### Integration Tests Fail on `chrome.storage.sync`
+- Ensure `tests/integration/setup.ts` mocks both `storage.local` and `storage.sync`
+- Production wrappers in `src/popup/chrome-api.ts` call APIs at invocation time, not import time
 
 ### Tests Timeout
 - Increase timeout in config files
 - Check for hanging async operations
 
 ### Chrome API Mock Errors
-- Verify mock setup in `tests/unit/setup.ts`
+- Verify mock setup in `tests/unit/setup.ts` or `tests/integration/setup.ts`
 - Check that all required APIs are mocked

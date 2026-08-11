@@ -44,17 +44,16 @@ npx vitest run
 
 **Run integration tests:**
 ```bash
+npm run test:integration
+# or
 bun run test:integration --run
 ```
 
 **Run all tests:**
 ```bash
+npm run test:all
+# or
 bun run test:all --run
-```
-
-**Run Playwright tests:**
-```bash
-bun run test:e2e --run
 ```
 
 **Load extension for development:**
@@ -188,14 +187,22 @@ Manual testing is still useful for visual verification, but automated tests are 
 
 ## Testing Strategy
 
-Since no automated testing is configured, test manually:
+Automated tests use Vitest (unit + integration). Prefer `npm test` / `npx vitest run` over `bun test` (bun’s native runner is not used here).
+
+**Unit tests** (`tests/unit/`): pure utils, table extractor, popup helpers, property-based pattern matching. Run with `npm test`.
+
+**Integration tests** (`tests/integration/`): storage, messaging, scripting, and preferences against Chrome API mocks. Run with `npm run test:integration`.
+
+**Performance tests** (`tests/performance/`): large-dataset checks (included with unit config where applicable).
+
+There is no Playwright/e2e suite and no GitHub Actions CI in this repo. Use automated tests first, then manual checks for UI:
 
 1. **Table Extraction**: Visit various pages with tables and verify all tables are found
 2. **Heading Detection**: Ensure tables are paired with correct headings
 3. **Selection**: Verify checkboxes work correctly, select all/individual tables
 4. **Highlighting**: Hover over table items in popup, verify yellow outline appears on page
 5. **Preferences**: Enable/disable preferences, reload page, verify selections persist
-6. **Download**: Download markdown, verify format and content
+6. **Download / Copy**: Download markdown and copy Markdown/CSV; verify format and content
 7. **Edge Cases**: Test on pages with no tables, nested tables, empty tables
 
 ## Common Patterns

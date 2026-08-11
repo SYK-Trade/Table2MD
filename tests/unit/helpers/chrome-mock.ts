@@ -116,7 +116,7 @@ export function createMockRuntime() {
   return {
     get lastError() { return _lastError; },
     set lastError(value: { message: string } | null) { _lastError = value; },
-    getManifest: vi.fn(() => ({ name: 'Table2MD', version: '1.0.0' })),
+    getManifest: vi.fn(() => ({ name: 'Table2MD', version: '1.4' })),
     getURL: vi.fn((path: string) => `chrome-extension://test/${path}`),
     id: 'test-extension-id',
     onMessage: {

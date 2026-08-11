@@ -52,21 +52,47 @@ export interface ChromeRuntime {
 }
 
 /**
- * Real Chrome API implementation
+ * Real Chrome API implementation.
+ * Methods call chrome.* at invocation time (not construction time) so
+ * module import succeeds in test environments before mocks are fully wired.
  */
 class RealChromeStorage implements ChromeStorage {
-  get = chrome.storage.sync.get.bind(chrome.storage.sync);
-  set = chrome.storage.sync.set.bind(chrome.storage.sync);
-  remove = chrome.storage.sync.remove.bind(chrome.storage.sync);
+  get(
+    keys: string | string[] | null | Record<string, unknown>,
+    callback: (result: Record<string, unknown>) => void
+  ): void {
+    chrome.storage.sync.get(keys, callback);
+  }
+
+  set(items: Record<string, unknown>, callback?: () => void): void {
+    chrome.storage.sync.set(items, callback);
+  }
+
+  remove(keys: string | string[], callback?: () => void): void {
+    chrome.storage.sync.remove(keys, callback);
+  }
 }
 
 class RealChromeTabs implements ChromeTabs {
-  query = chrome.tabs.query.bind(chrome.tabs);
-  sendMessage = chrome.tabs.sendMessage.bind(chrome.tabs);
+  query(
+    query: { active: boolean; currentWindow: boolean },
+    callback: (tabs: chrome.tabs.Tab[]) => void
+  ): void {
+    chrome.tabs.query(query, callback);
+  }
+
+  sendMessage(tabId: number, message: unknown, callback?: (response: unknown) => void): void {
+    chrome.tabs.sendMessage(tabId, message, callback as (response: unknown) => void);
+  }
 }
 
 class RealChromeScripting implements ChromeScripting {
-  executeScript = chrome.scripting.executeScript.bind(chrome.scripting);
+  executeScript(
+    injection: chrome.scripting.ScriptInjection<[string], any>,
+    callback?: () => void
+  ): void {
+    chrome.scripting.executeScript(injection, callback);
+  }
 }
 
 class RealChromeRuntime implements ChromeRuntime {

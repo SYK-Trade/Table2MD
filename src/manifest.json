@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Table2MD",
-  "version": "1.4",
+  "version": "1.4.0",
   "description": "Extract tables and their headings from webpages to markdown",
   "permissions": [
     "activeTab",

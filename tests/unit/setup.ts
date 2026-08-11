@@ -52,6 +52,13 @@ global.chrome = {
       remove: vi.fn((keys, callback) => callback?.()),
       clear: vi.fn((callback) => callback?.()),
     },
+    // Production code uses chrome.storage.sync (see chrome-api.ts)
+    sync: {
+      get: vi.fn((keys, callback) => callback?.({})),
+      set: vi.fn((items, callback) => callback?.()),
+      remove: vi.fn((keys, callback) => callback?.()),
+      clear: vi.fn((callback) => callback?.()),
+    },
   },
   tabs: {
     query: vi.fn((query, callback) => callback?.([])),
