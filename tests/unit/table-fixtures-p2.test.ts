@@ -68,12 +68,14 @@ function countMdColumns(line: string): number {
 
 function extractedDomIds(): string[] {
   const extracted = extractTablesFromDocument();
-  return extracted.map(t => {
-    const el = document.querySelector(
-      `table[data-table-id="${t.id}"]`
-    ) as HTMLTableElement | null;
-    return el?.id ?? '';
-  });
+  const idSet = new Set(extracted.map(t => t.id));
+  return Array.from(document.querySelectorAll('table'))
+    .filter(t => {
+      const fp = t.dataset.table2mdId || t.dataset.tableId;
+      return fp != null && idSet.has(fp);
+    })
+    .map(t => t.id)
+    .filter(Boolean);
 }
 
 const exportFixtures = P2_FIXTURES.filter(f => f.kind === 'export');
@@ -127,7 +129,7 @@ describe('P2 table fixtures (completeness and scale)', () => {
         const heading = resolveTableHeading(table, buildHeadingCache());
         const markdown = formatToMarkdown([
           {
-            id: 0,
+            id: '0',
             heading,
             data,
             firstRowIsHeader: detectFirstRowIsHeader(table),
@@ -229,7 +231,7 @@ describe('P2 table fixtures (completeness and scale)', () => {
 
       const markdown = formatToMarkdown([
         {
-          id: 0,
+          id: '0',
           heading,
           data,
           firstRowIsHeader: detectFirstRowIsHeader(table),
@@ -242,7 +244,7 @@ describe('P2 table fixtures (completeness and scale)', () => {
   });
 
   describe('same-origin-iframe', () => {
-    it(`is not found in main-document extract — ${iframeFixture.risk}`, () => {
+    it(`is found via same-origin iframe walk — ${iframeFixture.risk}`, () => {
       document.body.innerHTML = loadGalleryHtml(iframeFixture.file!);
 
       const iframe = document.getElementById(
@@ -276,12 +278,17 @@ describe('P2 table fixtures (completeness and scale)', () => {
       const iframeData = extractTableData(iframeTable!);
       expect(iframeData).toEqual(iframeFixture.expectedGrid);
 
-      // Main-document extract does NOT walk into iframes (current gap)
+      // Extract walks same-origin iframes
       expect(document.getElementById('same-origin-iframe')).toBeNull();
-      const ids = extractedDomIds();
-      expect(ids).not.toContain('same-origin-iframe');
+      const all = extractTablesFromDocument();
+      const frameEntry = all.find(t =>
+        t.data.some(row => row.includes('Inside') && row.includes('99'))
+      );
+      expect(frameEntry).toBeDefined();
+      expect(frameEntry!.heading).toBe('Iframe Table');
+      expect(frameEntry!.data).toEqual(iframeFixture.expectedGrid);
       // Sibling keep table still present
-      expect(ids).toContain('completeness-keep');
+      expect(extractedDomIds()).toContain('completeness-keep');
     });
   });
 
@@ -298,7 +305,7 @@ describe('P2 table fixtures (completeness and scale)', () => {
 
       const md = formatToMarkdown([
         {
-          id: 0,
+          id: '0',
           heading: fixture.heading!,
           data,
           firstRowIsHeader: true,

@@ -221,8 +221,7 @@ node scripts/generate-p1-goldens.mjs
 ### P2 golden gallery (completeness and scale)
 
 Curated corpus for **wide/tall tables**, **hidden panels**, **SPA re-extract**,
-and **iframe gap** documentation. Specs are hand-authored in `p2-registry.ts`
-and lock **current product behavior** (not future UI rescan / iframe walk).
+and **same-origin iframes**. Specs are hand-authored in `p2-registry.ts`.
 
 | Layer | Path |
 | ----- | ---- |
@@ -235,8 +234,8 @@ and lock **current product behavior** (not future UI rescan / iframe walk).
 Export fixtures (`wide-many-columns`, `tall-many-rows`, `display-none`) assert
 the same layers as P0. Behavioral fixtures:
 
-- `late-spa-inject` — absent before DOM append; present after re-extract
-- `same-origin-iframe` — not found on main-document extract (known gap)
+- `late-spa-inject` — absent before DOM append; present after re-extract (Refresh UI)
+- `same-origin-iframe` — found via same-origin `contentDocument` walk
 
 Run only the P2 suite:
 

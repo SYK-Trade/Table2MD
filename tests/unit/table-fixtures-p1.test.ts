@@ -68,7 +68,7 @@ describe('P1 table fixtures (intentional correctness)', () => {
     document.head.innerHTML = '';
   });
 
-  it('registry has all 12 P1 ids', () => {
+  it('registry has all 13 P1 ids', () => {
     const ids = P1_FIXTURES.map(f => f.id);
     expect(ids).toEqual([
       'no-thead-all-td',
@@ -81,6 +81,7 @@ describe('P1 table fixtures (intentional correctness)', () => {
       'nested-tables',
       'role-presentation',
       'tiny-1x1',
+      'pure-link-nav',
       'summary-footer-row',
       'tfoot',
     ]);
@@ -116,7 +117,7 @@ describe('P1 table fixtures (intentional correctness)', () => {
         const heading = resolveTableHeading(table, buildHeadingCache());
         const markdown = formatToMarkdown([
           {
-            id: 0,
+            id: '0',
             heading,
             data,
             firstRowIsHeader: detectFirstRowIsHeader(table),
@@ -168,12 +169,13 @@ describe('P1 table fixtures (intentional correctness)', () => {
         expect(domTable).not.toBeNull();
 
         const extracted = extractTablesFromDocument();
-        const extractedDomIds = extracted.map(t => {
-          const el = document.querySelector(
-            `table[data-table-id="${t.id}"]`
-          ) as HTMLTableElement | null;
-          return el?.id ?? '';
-        });
+        const idSet = new Set(extracted.map(t => t.id));
+        const extractedDomIds = Array.from(document.querySelectorAll('table'))
+          .filter(t => {
+            const fp = t.dataset.table2mdId || t.dataset.tableId;
+            return fp != null && idSet.has(fp);
+          })
+          .map(t => t.id);
 
         expect(extractedDomIds).not.toContain(fixture.id);
         // Sibling real table still present in layout gallery
@@ -192,7 +194,7 @@ describe('P1 table fixtures (intentional correctness)', () => {
 
       const md = formatToMarkdown([
         {
-          id: 0,
+          id: '0',
           heading: fixture.heading!,
           data: extractTableData(table),
           firstRowIsHeader: false,
@@ -217,7 +219,7 @@ describe('P1 table fixtures (intentional correctness)', () => {
 
       const md = formatToMarkdown([
         {
-          id: 0,
+          id: '0',
           heading: fixture.heading!,
           data,
           firstRowIsHeader: false,
@@ -255,12 +257,13 @@ describe('P1 table fixtures (intentional correctness)', () => {
       expect(flat).not.toContain('x y');
 
       const extracted = extractTablesFromDocument();
-      const ids = extracted.map(t => {
-        const el = document.querySelector(
-          `table[data-table-id="${t.id}"]`
-        ) as HTMLTableElement | null;
-        return el?.id;
-      });
+      const idSet = new Set(extracted.map(t => t.id));
+      const ids = Array.from(document.querySelectorAll('table'))
+        .filter(t => {
+          const fp = t.dataset.table2mdId || t.dataset.tableId;
+          return fp != null && idSet.has(fp);
+        })
+        .map(t => t.id);
       expect(ids).toContain('nested-tables');
       expect(ids).toContain('nested-tables-inner');
 
@@ -282,7 +285,7 @@ describe('P1 table fixtures (intentional correctness)', () => {
 
       const md = formatToMarkdown([
         {
-          id: 0,
+          id: '0',
           heading: fixture.heading!,
           data,
           firstRowIsHeader: true,

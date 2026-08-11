@@ -277,6 +277,12 @@ export const P1_FIXTURES: readonly P1FixtureEntry[] = [
     shouldExclude: true,
   },
   {
+    id: 'pure-link-nav',
+    file: '06-layout-noise.html',
+    risk: 'Single-row pure-link nav chrome should be filtered',
+    shouldExclude: true,
+  },
+  {
     id: 'summary-footer-row',
     file: '05-semantics.html',
     risk: 'Median-style footer row looks like noise but is wanted data',

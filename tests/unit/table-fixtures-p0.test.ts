@@ -109,7 +109,7 @@ describe('P0 table fixtures (intentional correctness)', () => {
         const heading = resolveTableHeading(table, buildHeadingCache());
         const markdown = formatToMarkdown([
           {
-            id: 0,
+            id: '0',
             heading,
             data,
             firstRowIsHeader: detectFirstRowIsHeader(table),
@@ -196,7 +196,7 @@ describe('P0 table fixtures (intentional correctness)', () => {
 
       const md = formatToMarkdown([
         {
-          id: 0,
+          id: '0',
           heading: fixture.heading,
           data,
           firstRowIsHeader: true,

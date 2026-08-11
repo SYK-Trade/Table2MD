@@ -9,7 +9,7 @@
  * Scope: lock **current product behavior** (tests only).
  * - display-none tables are included (no visibility filter)
  * - SPA inject is found when extract is re-run after DOM append
- * - same-origin iframe tables are NOT found on the main document (known gap)
+ * - same-origin iframe tables ARE found via contentDocument walk
  *
  * If a test fails, fix the product (or correct a mistaken expectation).
  * Do not "fix" by overwriting expected* from a buggy run.
@@ -212,10 +212,10 @@ export const P2_FIXTURES: readonly P2FixtureEntry[] = [
     id: 'same-origin-iframe',
     file: '08-completeness.html',
     kind: 'iframe-gap',
-    risk: 'Table inside iframe is invisible to main-document extract (known product gap)',
+    risk: 'Table inside same-origin iframe is extracted via contentDocument walk',
     heading: 'Iframe Table',
     expectedFirstRowIsHeader: true,
     expectedGrid: buildSameOriginIframeGrid(),
-    mustNotIncludeInDocument: true,
+    mustIncludeInDocument: true,
   },
 ];

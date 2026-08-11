@@ -250,8 +250,45 @@ export function detectFirstRowIsHeader(table: HTMLTableElement): boolean {
 }
 
 /**
+ * True when every cell's visible text comes only from anchor tags (or is empty).
+ * Used to detect single-row pure-link nav chrome without role=presentation.
+ */
+export function isPureLinkRowTable(table: HTMLTableElement): boolean {
+  const rows = Array.from(table.rows);
+  if (rows.length !== 1) return false;
+
+  const cells = Array.from(rows[0].cells);
+  if (cells.length < 2) return false;
+
+  for (const cell of cells) {
+    const clone = cell.cloneNode(true) as HTMLElement;
+    clone.querySelectorAll('table').forEach(nested => nested.remove());
+    // Strip anchors and see if any non-link text remains
+    clone.querySelectorAll('a').forEach(a => a.remove());
+    const leftover = normalizeText(clone.textContent);
+    if (leftover) return false;
+  }
+
+  // At least one cell must have had link text (not all empty)
+  const anyLinkText = cells.some(cell => {
+    const anchors = cell.querySelectorAll('a');
+    return Array.from(anchors).some(a => normalizeText(a.textContent));
+  });
+  return anyLinkText;
+}
+
+/**
+ * True when every cell in the extracted grid is empty.
+ */
+export function isAllEmptyGrid(tableData: string[][]): boolean {
+  if (tableData.length === 0) return true;
+  return tableData.every(row => row.every(cell => !cell || !cell.trim()));
+}
+
+/**
  * Whether a table should be offered for selection/export.
- * Skips layout roles (presentation/none) and decorative 1×1 tables.
+ * Skips layout roles (presentation/none), decorative 1×1 / empty grids,
+ * and single-row pure-link nav chrome.
  */
 export function shouldIncludeTable(
   table: HTMLTableElement,
@@ -264,11 +301,129 @@ export function shouldIncludeTable(
 
   // Decorative 1×1 (or empty after extract)
   if (tableData.length === 0) return false;
+  if (isAllEmptyGrid(tableData)) return false;
   if (tableData.length === 1 && tableData[0].length <= 1) {
     return false;
   }
 
+  // Single-row pure-link nav (footer/header chrome without role=presentation)
+  if (isPureLinkRowTable(table)) {
+    return false;
+  }
+
   return true;
+}
+
+/**
+ * djb2-style hash → short base36 string for compact fingerprints.
+ */
+export function shortHash(input: string): string {
+  let hash = 5381;
+  for (let i = 0; i < input.length; i++) {
+    hash = ((hash << 5) + hash + input.charCodeAt(i)) | 0;
+  }
+  // Unsigned 32-bit then base36
+  return (hash >>> 0).toString(36);
+}
+
+/**
+ * Builds a stable content fingerprint for a table (heading + shape + first rows).
+ * Does not include DOM order so prefs survive layout-noise inserts.
+ * @param framePath - Optional marker when the table lives in a nested frame
+ */
+export function computeTableFingerprint(
+  table: HTMLTableElement,
+  heading: string,
+  data: string[][],
+  framePath: string = ''
+): string {
+  const rows = data.length;
+  const cols = data[0]?.length ?? 0;
+  const firstRow = (data[0] ?? []).slice(0, 8).join('\u001f');
+  const secondRow = (data[1] ?? []).slice(0, 4).join('\u001f');
+  const elId = table.id || '';
+  const raw = `${heading}|${rows}x${cols}|${firstRow}|${secondRow}|${elId}|${framePath}`;
+  return shortHash(raw);
+}
+
+/**
+ * Collects all tables in a document tree, including same-origin iframes.
+ * Cross-origin frames are skipped silently.
+ * @param root - Document to walk (defaults to the page document)
+ * @param framePath - Internal path label for nested frames (used in fingerprints)
+ * @returns Tables with the frame path they were found under
+ */
+export function collectTablesFromDocument(
+  root: Document = document,
+  framePath: string = ''
+): Array<{ table: HTMLTableElement; framePath: string }> {
+  const results: Array<{ table: HTMLTableElement; framePath: string }> = [];
+
+  const tables = root.querySelectorAll<HTMLTableElement>('table');
+  tables.forEach(table => {
+    results.push({ table, framePath });
+  });
+
+  const iframes = root.querySelectorAll('iframe');
+  iframes.forEach((iframe, index) => {
+    try {
+      const doc = iframe.contentDocument;
+      if (!doc) return;
+      const childPath = framePath
+        ? `${framePath}/iframe[${index}]`
+        : `iframe[${index}]`;
+      results.push(...collectTablesFromDocument(doc, childPath));
+    } catch {
+      // Cross-origin: cannot access contentDocument
+    }
+  });
+
+  return results;
+}
+
+/**
+ * Finds a table by fingerprint in a map or by scanning documents + same-origin iframes.
+ */
+export function getTableByFingerprint(
+  fingerprint: string,
+  cache?: Map<string, HTMLTableElement> | HTMLTableElement[]
+): HTMLTableElement | undefined {
+  if (cache instanceof Map) {
+    const hit = cache.get(fingerprint);
+    if (hit) return hit;
+  } else if (Array.isArray(cache)) {
+    const hit = cache.find(
+      t => t.dataset.table2mdId === fingerprint || t.dataset.tableId === fingerprint
+    );
+    if (hit) return hit;
+  }
+
+  // Fallback: scan main document + same-origin iframes via data attribute
+  const collected = collectTablesFromDocument(document);
+  for (const { table } of collected) {
+    if (
+      table.dataset.table2mdId === fingerprint ||
+      table.dataset.tableId === fingerprint
+    ) {
+      return table;
+    }
+  }
+  return undefined;
+}
+
+/**
+ * @deprecated Prefer getTableByFingerprint. Kept for transitional call sites.
+ * Interprets tableId as index only when cache is a plain array of all tables.
+ */
+export function getTableById(
+  tableId: number | string,
+  cachedTables: HTMLTableElement[] = []
+): HTMLTableElement | undefined {
+  if (typeof tableId === 'string') {
+    return getTableByFingerprint(tableId, cachedTables);
+  }
+  if (tableId < 0) return undefined;
+  return cachedTables[tableId] ?? document.querySelectorAll<HTMLTableElement>('table')[tableId];
 }
 
 /**
@@ -308,61 +463,122 @@ export function resolveTableHeading(
 }
 
 /**
- * Complete table data structure with metadata
+ * Complete table data structure with metadata.
+ * `id` is a stable content fingerprint (not DOM index).
  */
 export interface ExtractedTable {
-  id: number;
+  id: string;
   heading: string;
   data: string[][];
   firstRowIsHeader?: boolean;
 }
 
 /**
- * Extracts all tables from the document along with their headings.
- * @returns Array of extracted table objects with metadata
+ * Builds a heading cache for a specific document (main page or iframe).
  */
-export function extractTablesFromDocument(): ExtractedTable[] {
-  const tables: ExtractedTable[] = [];
-  const allTables = document.querySelectorAll<HTMLTableElement>('table');
-
-  // Build heading cache once for all tables
-  const headings = buildHeadingCache();
-
-  let nextId = 0;
-  allTables.forEach(table => {
-    const tableData = extractTableData(table);
-
-    if (!shouldIncludeTable(table, tableData)) {
-      return;
-    }
-
-    // Store the table ID on the element for later reference
-    table.dataset.tableId = String(nextId);
-
-    tables.push({
-      id: nextId,
-      heading: resolveTableHeading(table, headings),
-      data: tableData,
-      firstRowIsHeader: detectFirstRowIsHeader(table)
-    });
-    nextId += 1;
-  });
-
-  return tables;
+export function buildHeadingCacheForDocument(doc: Document): Element[] {
+  const allHeadings = doc.querySelectorAll('h1, h2, h3, h4, h5, h6');
+  return Array.from(allHeadings);
 }
 
 /**
- * Gets a table element by its ID.
- * First checks the cached tables, falls back to querySelectorAll.
- * @param tableId - The ID of the table to retrieve
- * @param cachedTables - Optional array of cached table elements
- * @returns The table element or undefined if not found
+ * Resolves heading using the table's owner document for aria-labelledby lookups.
  */
-export function getTableById(
-  tableId: number,
-  cachedTables: HTMLTableElement[] = []
-): HTMLTableElement | undefined {
-  return cachedTables[tableId] ?? document.querySelectorAll<HTMLTableElement>('table')[tableId];
+function resolveTableHeadingInDocument(
+  table: HTMLTableElement,
+  headings: Element[],
+  doc: Document
+): string {
+  const caption = table.caption;
+  if (caption) {
+    const captionText = normalizeText(caption.textContent);
+    if (captionText) return captionText;
+  }
+
+  const ariaLabel = normalizeText(table.getAttribute('aria-label'));
+  if (ariaLabel) return ariaLabel;
+
+  const labelledBy = table.getAttribute('aria-labelledby');
+  if (labelledBy) {
+    const ids = labelledBy.trim().split(/\s+/).filter(Boolean);
+    const parts: string[] = [];
+    for (const id of ids) {
+      const el = doc.getElementById(id);
+      const text = normalizeText(el?.textContent);
+      if (text) parts.push(text);
+    }
+    if (parts.length > 0) return parts.join(' ');
+  }
+
+  const heading = findClosestHeading(table, headings);
+  const headingText = normalizeText(heading?.textContent);
+  if (headingText) return headingText;
+
+  return 'Untitled Table';
+}
+
+/**
+ * Extracts all tables from the document (and same-origin iframes) with headings.
+ * Assigns stable content fingerprints as ids (collision-disambiguated per page).
+ * @returns Array of extracted table objects with metadata
+ */
+export function extractTablesFromDocument(root: Document = document): ExtractedTable[] {
+  const tables: ExtractedTable[] = [];
+  const collected = collectTablesFromDocument(root);
+
+  // Per-document heading caches (main + each iframe)
+  const headingCacheByDoc = new WeakMap<Document, Element[]>();
+  const getHeadings = (doc: Document): Element[] => {
+    let cached = headingCacheByDoc.get(doc);
+    if (!cached) {
+      cached = buildHeadingCacheForDocument(doc);
+      headingCacheByDoc.set(doc, cached);
+    }
+    return cached;
+  };
+
+  const usedFingerprints = new Set<string>();
+
+  for (const { table, framePath } of collected) {
+    const tableData = extractTableData(table);
+
+    if (!shouldIncludeTable(table, tableData)) {
+      delete table.dataset.table2mdId;
+      delete table.dataset.tableId;
+      continue;
+    }
+
+    const ownerDoc = table.ownerDocument || root;
+    const headings = getHeadings(ownerDoc);
+    const heading = resolveTableHeadingInDocument(table, headings, ownerDoc);
+
+    const baseFingerprint = computeTableFingerprint(
+      table,
+      heading,
+      tableData,
+      framePath
+    );
+    let fingerprint = baseFingerprint;
+    let n = 1;
+    while (usedFingerprints.has(fingerprint)) {
+      n += 1;
+      fingerprint = `${baseFingerprint}#${n}`;
+    }
+    usedFingerprints.add(fingerprint);
+
+    table.dataset.table2mdId = fingerprint;
+    // Legacy alias so older selectors still resolve
+    table.dataset.tableId = fingerprint;
+
+    tables.push({
+      id: fingerprint,
+      heading,
+      data: tableData,
+      firstRowIsHeader: detectFirstRowIsHeader(table)
+    });
+  }
+
+  return tables;
 }
 
 /**
@@ -437,15 +653,15 @@ export function clearAllHighlights(cachedTables: HTMLTableElement[] = []): void 
  * Creates a debounced version of a highlight function.
  * @param callback - The function to debounce
  * @param delay - Delay in milliseconds
- * @returns A debounced function that accepts a table ID
+ * @returns A debounced function that accepts a table fingerprint id
  */
 export function createDebouncedHighlight(
-  callback: (tableId: number) => void,
+  callback: (tableId: string) => void,
   delay: number = CONFIG.HIGHLIGHT_DEBOUNCE_DELAY
-): ((tableId: number) => void) & { clear: () => void } {
+): ((tableId: string) => void) & { clear: () => void } {
   let timeoutId: ReturnType<typeof setTimeout> | null = null;
 
-  const debounced = (tableId: number) => {
+  const debounced = (tableId: string) => {
     if (timeoutId) {
       clearTimeout(timeoutId);
     }

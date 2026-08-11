@@ -1,6 +1,6 @@
 # Table2MD Roadmap
 
-Next steps for features and optimisations, based on the current state of **v1.4.0**: extract → select → highlight → Markdown/CSV copy & download → domain + URL-pattern preferences, TypeScript + Vitest, Manifest V3.
+Next steps for features and optimisations, based on the current state of **v1.4.0**: extract → select → highlight → Markdown/CSV copy & download → domain + URL-pattern preferences, stable table fingerprints, Refresh rescan, same-origin iframes, TypeScript + Vitest, Manifest V3.
 
 ---
 
@@ -8,26 +8,24 @@ Next steps for features and optimisations, based on the current state of **v1.4.
 
 ### 1. Correctness fixes (export quality) — done
 
-| Gap                                                         | Status |
-| ----------------------------------------------------------- | ------ |
-| **Escape `\|` (and newlines) in Markdown cells**            | Done — `escapeMarkdownCell` in `formatToMarkdown` |
-| **Expand `colspan` / `rowspan`**                            | Done — rectangular grid in `extractTableData` |
-| **Prefer `<caption>` / `aria-label` over “Untitled Table”** | Done — `resolveTableHeading` priority chain |
+| Gap                                                         | Status                                              |
+| ----------------------------------------------------------- | --------------------------------------------------- |
+| **Escape `\|` (and newlines) in Markdown cells**            | Done — `escapeMarkdownCell` in `formatToMarkdown`   |
+| **Expand `colspan` / `rowspan`**                            | Done — rectangular grid in `extractTableData`       |
+| **Prefer `<caption>` / `aria-label` over “Untitled Table”** | Done — `resolveTableHeading` priority chain         |
 | **Optional “first row is not header”**                      | Done — auto-detect + “First row is header” checkbox |
 
 ---
 
-### 2. Extraction robustness (where real pages fail)
+### 2. Extraction robustness (where real pages fail) — done
 
-| Feature                               | Impact                                                                                                                                                              |
+| Feature                               | Status                                                                                                                                                              |
 | ------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Filter layout / decorative tables** | Partial — skips `role="presentation"` / `role="none"` and 1×1 tables via `shouldIncludeTable`. Broader pure-nav chrome heuristics still open.                       |
-| **Stable table IDs (not DOM index)**  | Prefs key off `id: number` from `querySelectorAll('table')` order. DOM shifts break saved selections. Prefer a fingerprint (e.g. heading + size + first-row cells). |
-| **Rescan / “Refresh tables”**         | SPAs load tables after open; popup is one-shot. Button + optional short debounce on DOM change.                                                                     |
-| **Same-origin iframes**               | Tables in docs/help frames are invisible today.                                                                                                                     |
-| **Nested tables**                     | Done for extract — nested tables are separate entries; parent cells strip nested table text (P1 fixtures). Hierarchy / UI grouping still open.                      |
-
-Stable IDs are especially important if preferences continue to grow in importance.
+| **Filter layout / decorative tables** | Done — `role="presentation"` / `role="none"`, empty grids, 1×1, and single-row pure-link nav via `shouldIncludeTable`. Optional later: class-name blacklists.      |
+| **Stable table IDs (not DOM index)**  | Done — content fingerprints (`heading + shape + first rows + el id + frame path`) with collision suffixes; prefs store string ids (legacy `number[]` index-mapped). |
+| **Rescan / “Refresh tables”**         | Done — popup **Refresh** button re-runs extract. Optional later: MutationObserver while popup is open.                                                              |
+| **Same-origin iframes**               | Done — `collectTablesFromDocument` walks accessible `contentDocument`s; cross-origin skipped.                                                                       |
+| **Nested tables**                     | Done for extract — nested tables are separate entries; parent cells strip nested table text (P1 fixtures). Hierarchy / UI grouping still optional polish.           |
 
 ---
 
@@ -88,7 +86,8 @@ Not always user-facing, but compounds quality:
 
 ```text
 P0  Correctness: MD pipe escape, caption, colspan/rowspan, optional non-header first row  ✅
-P1  Semantic fixtures + presentation/1×1 filter + nested cell text  ✅ (stable IDs + rescan still open)
+P1  Semantic fixtures + presentation/1×1/pure-link filter + nested cell text  ✅
+P1b Stable fingerprints + Refresh + same-origin iframes  ✅
 P2  UX: list search + mini preview (and/or context-menu export)
 P3  Platform: Side Panel or keyboard command
 P4  Formats: TSV + JSON + page metadata in export
@@ -99,12 +98,10 @@ P5  Hardening: CI, fix/remove Playwright perf suite, store release
 
 ## If only one thing next
 
-**Stable table fingerprints + Markdown escaping + caption / `<caption>` headings.**
-
-That trio improves export correctness and makes domain/pattern preferences reliable—the two places this extension already differentiates itself (prefs + clean MD/CSV).
+**Context-menu “Copy as Markdown”** *or* list search + mini preview — user-facing wins now that prefs + extract robustness are in good shape.
 
 ### Good starting PR scopes
 
-1. **Correctness pack** — escape + caption + colspan/rowspan  
-2. **Stable IDs + rescan**  
-3. **Context-menu “Copy as Markdown”**  
+1. **Context-menu “Copy as Markdown”**  
+2. **List search + expandable mini preview**  
+3. **CI + store packaging**  

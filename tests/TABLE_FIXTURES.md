@@ -239,15 +239,15 @@ Roughly **25–40 tables**, not hundreds. After the initial matrix, add a fixtur
 
 ### P2 — completeness and scale
 
-**Status: implemented** — gallery HTML (`07-scale.html`, `08-completeness.html`) + hand-authored specs in `tests/fixtures/p2-registry.ts` + `tests/unit/table-fixtures-p2.test.ts`. Locks **current product behavior** (no product feature work): hidden tables are still exported; SPA tables appear when extract is re-run; same-origin iframe tables remain a known main-document gap.
+**Status: implemented** — gallery HTML (`07-scale.html`, `08-completeness.html`) + hand-authored specs in `tests/fixtures/p2-registry.ts` + `tests/unit/table-fixtures-p2.test.ts`. Hidden tables are still exported; SPA tables appear when extract is re-run (popup **Refresh** button); same-origin iframe tables are collected via `contentDocument` walk.
 
 | ID | Variant | Why it bites |
 | -- | ------- | ------------ |
 | `wide-many-columns` | 15+ columns | Popup payload, MD readability |
 | `tall-many-rows` | Large body | Perf / memory |
 | `display-none` | Table in hidden panel | Export or skip? (currently **exported**) |
-| `late-spa-inject` | Table added after load | Needs rescan (extractor re-call works; UI rescan still open) |
-| `same-origin-iframe` | Table inside iframe | Currently invisible (product gap — locked in tests) |
+| `late-spa-inject` | Table added after load | Re-call extract / Refresh finds it |
+| `same-origin-iframe` | Table inside iframe | Same-origin walk extracts it; cross-origin still invisible |
 
 ### P3 — edge locales / out-of-scope unless product expands
 
@@ -298,7 +298,7 @@ That single regression is higher value than dozens of invent-for-coverage cases.
 1. **Regression fixture** for the financial multi-header / `<br>` / median-row case + intentional expected MD  
 2. Fill **P0** matrix (~10–12 tables) with intentional expected grid/MD — **done**  
 3. Fill **P1** semantic cases (~10–12) the same way — **done**  
-4. Add **P2** completeness/scale fixtures — **done** (tests lock current behavior; UI rescan + iframe walk still product gaps)  
+4. Add **P2** completeness/scale fixtures — **done** (iframe walk + Refresh UI shipped; hidden-table policy still “export”)  
 5. Add **P3** locale / out-of-scope fixtures — **done** (Unicode preserve + ARIA grid non-extraction)  
 6. Grow thereafter only from **real failures**
 

@@ -123,7 +123,7 @@ describe('P3 table fixtures (edge locales / out-of-scope)', () => {
         const heading = resolveTableHeading(table, buildHeadingCache());
         const markdown = formatToMarkdown([
           {
-            id: 0,
+            id: '0',
             heading,
             data,
             firstRowIsHeader: detectFirstRowIsHeader(table),

@@ -14,6 +14,7 @@ import {
   formatToMarkdown,
   sanitizeFilename,
   getMatchingPatternTables,
+  resolveSavedTableIds,
   formatToCSV,
   calculateDataSize,
   formatFileSize,
@@ -27,7 +28,7 @@ type CopyFormat = 'markdown' | 'csv';
 // Global state
 let extractedTables: TableData[] = [];
 let pageTitle = '';
-let selectedTables = new Set<number>();
+let selectedTables = new Set<string>();
 let currentDomain = '';
 let currentTabUrl = '';
 
@@ -167,14 +168,14 @@ function showConfirmDialog(message: string): Promise<boolean> {
 }
 
 /**
- * Saves preferences for a domain.
+ * Saves preferences for a domain (stable fingerprint strings).
  * @param domain - The domain to save preferences for
- * @param selectedIds - Set of selected table IDs
+ * @param selectedIds - Set of selected table fingerprints
  */
-async function savePreferences(domain: string, selectedIds: Set<number>): Promise<void> {
+async function savePreferences(domain: string, selectedIds: Set<string>): Promise<void> {
   if (!domain) return;
 
-  const prefs: Record<string, number[]> = {};
+  const prefs: Record<string, string[]> = {};
   prefs[STORAGE_KEYS.PREFS(domain)] = Array.from(selectedIds);
 
   return new Promise((resolve) => {
@@ -185,17 +186,17 @@ async function savePreferences(domain: string, selectedIds: Set<number>): Promis
 /**
  * Loads preferences for a domain.
  * @param domain - The domain to load preferences for
- * @returns Set of table IDs, or null if no preferences exist
+ * @returns Raw stored ids (string fingerprints or legacy numbers), or null
  */
-async function loadPreferences(domain: string): Promise<Set<number> | null> {
+async function loadPreferences(domain: string): Promise<Array<string | number> | null> {
   if (!domain) return null;
 
   const key = STORAGE_KEYS.PREFS(domain);
   return new Promise((resolve) => {
     chrome.storage.sync.get(key, (result) => {
       if (Object.prototype.hasOwnProperty.call(result, key)) {
-        const savedIds = result[key] as number[];
-        resolve(new Set(savedIds || []));
+        const savedIds = (result[key] as Array<string | number>) || [];
+        resolve(savedIds);
       } else {
         resolve(null);
       }
@@ -218,16 +219,16 @@ async function clearPreferences(domain: string): Promise<void> {
 
 /**
  * Gets all domain preferences.
- * @returns Object mapping domains to their table ID arrays
+ * @returns Object mapping domains to their table ID arrays (fingerprints or legacy numbers)
  */
-async function getAllPreferences(): Promise<Record<string, number[]>> {
+async function getAllPreferences(): Promise<Record<string, Array<string | number>>> {
   return new Promise((resolve) => {
     chrome.storage.sync.get(null, (result) => {
-      const prefs: Record<string, number[]> = {};
+      const prefs: Record<string, Array<string | number>> = {};
       Object.keys(result).forEach(key => {
         if (key.startsWith(STORAGE_KEYS.PREFS_PREFIX)) {
           const domain = key.replace(STORAGE_KEYS.PREFS_PREFIX, '');
-          prefs[domain] = result[key] as number[];
+          prefs[domain] = result[key] as Array<string | number>;
         }
       });
       resolve(prefs);
@@ -306,9 +307,9 @@ async function loadAllPatternPreferences(): Promise<PatternPreference[]> {
  * Saves pattern preferences.
  * @param pattern - The pattern string
  * @param domain - The domain
- * @param tableIds - Set of table IDs
+ * @param tableIds - Set of table fingerprints
  */
-async function savePatternPreferences(pattern: string, domain: string, tableIds: Set<number>): Promise<void> {
+async function savePatternPreferences(pattern: string, domain: string, tableIds: Set<string>): Promise<void> {
   const allPrefs = await loadAllPatternPreferences();
   const existingIndex = allPrefs.findIndex(p => p.pattern === pattern);
 
@@ -862,11 +863,15 @@ async function loadTableData(): Promise<{ tab: chrome.tabs.Tab; tables: TableDat
 }
 
 /**
- * Loads saved preferences for a domain.
+ * Loads saved preferences for a domain and maps them onto current table fingerprints.
  * @param domain - The domain
- * @returns Object containing saved preferences and whether they are enabled
+ * @param currentTables - Tables just extracted (for fingerprint / legacy index mapping)
+ * @returns Resolved fingerprint set (null when no prefs stored) and enabled flag
  */
-async function loadSavedPreferences(domain: string): Promise<{ savedPreferences: Set<number> | null; prefsEnabled: boolean }> {
+async function loadSavedPreferences(
+  domain: string,
+  currentTables: TableData[] = extractedTables
+): Promise<{ savedPreferences: Set<string> | null; prefsEnabled: boolean }> {
   if (!domain) return { savedPreferences: null, prefsEnabled: true };
   const [domainPrefs, prefsEnabled, patternPrefs] = await Promise.all([
     loadPreferences(domain),
@@ -874,12 +879,19 @@ async function loadSavedPreferences(domain: string): Promise<{ savedPreferences:
     loadAllPatternPreferences()
   ]);
 
-  // Merge domain + pattern preferences
   const patternTables = getMatchingPatternTables(currentTabUrl, patternPrefs);
-  const mergedPreferences = new Set([
+
+  // No domain key and no pattern match → default select-all (null).
+  // Empty stored arrays still resolve to an empty selection set.
+  if (domainPrefs === null && patternTables.size === 0) {
+    return { savedPreferences: null, prefsEnabled };
+  }
+
+  const mergedRaw: Array<string | number> = [
     ...(domainPrefs || []),
-    ...patternTables
-  ]);
+    ...Array.from(patternTables)
+  ];
+  const mergedPreferences = resolveSavedTableIds(mergedRaw, currentTables);
 
   return { savedPreferences: mergedPreferences, prefsEnabled };
 }
@@ -888,13 +900,13 @@ async function loadSavedPreferences(domain: string): Promise<{ savedPreferences:
  * Creates a table preview element.
  * @param table - The table data
  * @param tabId - The tab ID for message handling
- * @param savedPreferences - Set of saved table IDs
+ * @param savedPreferences - Set of saved table fingerprints (null = default all selected)
  * @returns Object containing the table div and checkbox
  */
-function createTablePreviewElement(table: TableData, tabId: number, savedPreferences: Set<number> | null): { tableDiv: HTMLDivElement; checkbox: HTMLInputElement } {
+function createTablePreviewElement(table: TableData, tabId: number, savedPreferences: Set<string> | null): { tableDiv: HTMLDivElement; checkbox: HTMLInputElement } {
   const tableDiv = document.createElement('div');
   tableDiv.className = 'table-preview';
-  tableDiv.dataset.tableId = String(table.id);
+  tableDiv.dataset.tableId = table.id;
 
   const label = document.createElement('label');
   label.className = 'table-checkbox-label';
@@ -905,7 +917,7 @@ function createTablePreviewElement(table: TableData, tabId: number, savedPrefere
   checkbox.checked = (savedPreferences !== null)
     ? savedPreferences.has(table.id)
     : true;
-  checkbox.dataset.tableId = String(table.id);
+  checkbox.dataset.tableId = table.id;
 
   const checkmark = document.createElement('span');
   checkmark.className = 'checkmark';
@@ -994,9 +1006,9 @@ function setupSaveDomainButton(): void {
  * Renders the table list.
  * @param tables - Array of table data
  * @param tabId - The tab ID
- * @param savedPreferences - Set of saved table IDs
+ * @param savedPreferences - Set of saved table fingerprints
  */
-function renderTableList(tables: TableData[], tabId: number, savedPreferences: Set<number> | null): void {
+function renderTableList(tables: TableData[], tabId: number, savedPreferences: Set<string> | null): void {
   const previewDiv = getElementById('preview');
   previewDiv.innerHTML = '';
 
@@ -1034,17 +1046,23 @@ async function extractTables(): Promise<void> {
   selectedTables.clear();
   tableList.classList.remove('visible');
 
+  const refreshBtnEl = document.getElementById('refreshTablesBtn') as HTMLButtonElement | null;
+  if (refreshBtnEl) refreshBtnEl.disabled = true;
+
   try {
     const { tab, tables } = await loadTableData();
     extractedTables = tables;
 
+    if (refreshBtnEl) refreshBtnEl.disabled = false;
+
     if (tables.length === 0) {
       statusDiv.textContent = 'No tables found on this page.';
       statusDiv.className = 'status warning';
+      tableList.classList.add('visible');
       return;
     }
 
-    const { savedPreferences } = await loadSavedPreferences(currentDomain);
+    const { savedPreferences } = await loadSavedPreferences(currentDomain, tables);
 
     statusDiv.textContent = '';
     statusDiv.className = 'status';
@@ -1101,6 +1119,7 @@ async function extractTables(): Promise<void> {
     statusDiv.textContent = 'Error: Please refresh the page and try again.';
     statusDiv.className = 'status error';
     console.error('Extraction error:', error);
+    if (refreshBtnEl) refreshBtnEl.disabled = false;
   }
 }
 
@@ -1241,7 +1260,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     checkboxes.forEach(checkboxEl => {
       const checkbox = checkboxEl as HTMLInputElement;
-      const tableId = parseInt(checkbox.dataset.tableId!);
+      const tableId = checkbox.dataset.tableId!;
       checkbox.checked = checked;
       if (checked) {
         selectedTables.add(tableId);
@@ -1252,6 +1271,21 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     updateSelectionCounter();
   });
+
+  const refreshBtn = document.getElementById('refreshTablesBtn') as HTMLButtonElement | null;
+  if (refreshBtn) {
+    refreshBtn.addEventListener('click', async () => {
+      refreshBtn.disabled = true;
+      try {
+        await extractTables();
+      } finally {
+        // re-enabled inside extractTables on success; keep enabled on empty too
+        if (refreshBtn.disabled) {
+          refreshBtn.disabled = false;
+        }
+      }
+    });
+  }
 
   getElementById('managePrefsBtn').addEventListener('click', showPreferencesPanel);
 

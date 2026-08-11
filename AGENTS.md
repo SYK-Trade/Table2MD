@@ -183,7 +183,7 @@ Manual testing is still useful for visual verification, but automated tests are 
 **Storage Format:**
 - Key format: `prefs_${domain}` for table selections
 - Key format: `prefsEnabled_${domain}` for preference toggle
-- Values: Arrays of table IDs or booleans
+- Values: Arrays of stable table **fingerprint strings** (legacy number[] indices still load via index→fingerprint mapping) or booleans
 
 ## Testing Strategy
 

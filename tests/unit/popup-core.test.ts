@@ -237,7 +237,7 @@ describe('popup.js Core Functions', () => {
   describe('formatToMarkdown', () => {
     it('should format single table with header and one row', () => {
       const tables = [{
-        id: 1,
+        id: '1',
         heading: 'Test Table',
         data: [['Name', 'Age'], ['Alice', '30']]
       }];
@@ -247,7 +247,7 @@ describe('popup.js Core Functions', () => {
 
     it('should format single table with multiple rows', () => {
       const tables = [{
-        id: 1,
+        id: '1',
         heading: 'Users',
         data: [['Name', 'Age'], ['Alice', '30'], ['Bob', '25']]
       }];
@@ -258,8 +258,8 @@ describe('popup.js Core Functions', () => {
 
     it('should format multiple tables with separator', () => {
       const tables = [
-        { id: 1, heading: 'Table 1', data: [['A'], ['1']] },
-        { id: 2, heading: 'Table 2', data: [['B'], ['2']] }
+        { id: '1', heading: 'Table 1', data: [['A'], ['1']] },
+        { id: '2', heading: 'Table 2', data: [['B'], ['2']] }
       ];
       const result = formatToMarkdown(tables);
       expect(result).toContain('## Table 1');
@@ -269,7 +269,7 @@ describe('popup.js Core Functions', () => {
 
     it('should handle empty table data', () => {
       const tables = [{
-        id: 1,
+        id: '1',
         heading: 'Empty Table',
         data: []
       }];
@@ -279,7 +279,7 @@ describe('popup.js Core Functions', () => {
 
     it('should escape pipes in markdown cells', () => {
       const tables = [{
-        id: 1,
+        id: '1',
         heading: 'Special Chars',
         data: [['Text', 'Value'], ['|Pipe|', '[Link](url)']]
       }];
@@ -290,7 +290,7 @@ describe('popup.js Core Functions', () => {
 
     it('should use synthetic headers when firstRowIsHeader is false', () => {
       const tables = [{
-        id: 1,
+        id: '1',
         heading: 'Data',
         data: [['a', 'b'], ['c', 'd']],
         firstRowIsHeader: false

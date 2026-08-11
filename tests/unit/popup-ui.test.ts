@@ -15,7 +15,7 @@ global.chrome = mockChromeAPI as unknown as typeof chrome;
  * Creates a table preview element with checkbox and info.
  * From popup.js lines 513-580
  */
-function createTablePreviewElement(table: TableData, tabId: number, savedPreferences: Set<number> | null) {
+function createTablePreviewElement(table: TableData, tabId: number, savedPreferences: Set<string> | null) {
   const tableDiv = document.createElement('div');
   tableDiv.className = 'table-preview';
   tableDiv.dataset.tableId = String(table.id);
@@ -61,7 +61,7 @@ function createTablePreviewElement(table: TableData, tabId: number, savedPrefere
  * Renders table list to the preview container.
  * From popup.js lines 596-612
  */
-function renderTableList(tables: TableData[], tabId: number, savedPreferences: Set<number> | null) {
+function renderTableList(tables: TableData[], tabId: number, savedPreferences: Set<string> | null) {
   // Create a temporary container to simulate the DOM
   const previewDiv = document.createElement('div');
   previewDiv.id = 'preview';
@@ -147,7 +147,7 @@ describe('popup.js UI/DOM Functions', () => {
 
   describe('createTablePreviewElement', () => {
     const sampleTable = {
-      id: 1,
+      id: '1',
       heading: 'Sample Table',
       data: [['A', 'B'], ['C', 'D']]
     };
@@ -179,19 +179,19 @@ describe('popup.js UI/DOM Functions', () => {
     });
 
     it('should check checkbox when table ID in saved preferences', () => {
-      const savedPrefs = new Set([1, 2, 3]);
+      const savedPrefs = new Set(['1', '2', '3']);
       const { checkbox } = createTablePreviewElement(sampleTable, 123, savedPrefs);
       expect(checkbox.checked).toBe(true);
     });
 
     it('should not check checkbox when table ID not in saved preferences', () => {
-      const savedPrefs = new Set([2, 3, 4]);
+      const savedPrefs = new Set(['2', '3', '4']);
       const { checkbox } = createTablePreviewElement(sampleTable, 123, savedPrefs);
       expect(checkbox.checked).toBe(false);
     });
 
     it('should not check checkbox when saved preferences is empty set', () => {
-      const savedPrefs = new Set<number>();
+      const savedPrefs = new Set<string>();
       const { checkbox } = createTablePreviewElement(sampleTable, 123, savedPrefs);
       expect(checkbox.checked).toBe(false);
     });
@@ -228,7 +228,7 @@ describe('popup.js UI/DOM Functions', () => {
 
     it('should handle table with long heading', () => {
       const longTable = {
-        id: 1,
+        id: '1',
         heading: 'This is a very long table heading that should be displayed in full',
         data: [['A']]
       };
@@ -239,7 +239,7 @@ describe('popup.js UI/DOM Functions', () => {
 
     it('should handle table with special characters in heading', () => {
       const specialTable = {
-        id: 1,
+        id: '1',
         heading: '<Table> with & special "chars"',
         data: [['A']]
       };
@@ -251,9 +251,9 @@ describe('popup.js UI/DOM Functions', () => {
 
   describe('renderTableList', () => {
     const sampleTables = [
-      { id: 0, heading: 'Table 1', data: [['A', 'B']] },
-      { id: 1, heading: 'Table 2', data: [['C', 'D']] },
-      { id: 2, heading: 'Table 3', data: [['E', 'F']] }
+      { id: '0', heading: 'Table 1', data: [['A', 'B']] },
+      { id: '1', heading: 'Table 2', data: [['C', 'D']] },
+      { id: '2', heading: 'Table 3', data: [['E', 'F']] }
     ];
 
     it('should create preview container', () => {
@@ -291,8 +291,8 @@ describe('popup.js UI/DOM Functions', () => {
 
     it('should display row counts', () => {
       const sampleTablesWithRows = [
-        { id: 0, heading: 'Table 1', data: [['A'], ['B'], ['C']] },
-        { id: 1, heading: 'Table 2', data: [['X'], ['Y']] }
+        { id: '0', heading: 'Table 1', data: [['A'], ['B'], ['C']] },
+        { id: '1', heading: 'Table 2', data: [['X'], ['Y']] }
       ];
       const previewDiv = renderTableList(sampleTablesWithRows, 123, null);
       const rowsDivs = previewDiv.querySelectorAll('.table-rows');
@@ -315,7 +315,7 @@ describe('popup.js UI/DOM Functions', () => {
     });
 
     it('should respect saved preferences', () => {
-      const savedPrefs = new Set([0, 2]); // Only tables 0 and 2
+      const savedPrefs = new Set(['0', '2']); // Only tables 0 and 2
       const previewDiv = renderTableList(sampleTables, 123, savedPrefs);
       const checkboxes = previewDiv.querySelectorAll('.table-checkbox');
       expect((checkboxes[0] as HTMLInputElement).checked).toBe(true);
@@ -330,7 +330,7 @@ describe('popup.js UI/DOM Functions', () => {
     });
 
     it('should handle single table', () => {
-      const singleTable = [{ id: 0, heading: 'Only Table', data: [['A']] }];
+      const singleTable = [{ id: '0', heading: 'Only Table', data: [['A']] }];
       const previewDiv = renderTableList(singleTable, 123, null);
       const tablePreviews = previewDiv.querySelectorAll('.table-preview');
       expect(tablePreviews.length).toBe(1);
@@ -504,11 +504,11 @@ describe('popup.js UI/DOM Functions', () => {
 
     it('should maintain table selection state during render', () => {
       const tables = [
-        { id: 0, heading: 'Table 1', data: [['A']] },
-        { id: 1, heading: 'Table 2', data: [['B']] }
+        { id: '0', heading: 'Table 1', data: [['A']] },
+        { id: '1', heading: 'Table 2', data: [['B']] }
       ];
 
-      const savedPrefs = new Set([0]);
+      const savedPrefs = new Set(['0']);
       const previewDiv = renderTableList(tables, 123, savedPrefs);
 
       const checkboxes = previewDiv.querySelectorAll('.table-checkbox');

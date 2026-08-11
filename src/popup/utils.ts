@@ -291,10 +291,11 @@ export function escapeHtml(text: string): string {
 }
 
 /**
- * Table data structure
+ * Table data structure.
+ * `id` is a stable content fingerprint (string), not a DOM index.
  */
 export interface TableData {
-  id: number;
+  id: string;
   heading: string;
   data: string[][];
   /** When false, first data row is body (not MD header). Default true when omitted. */
@@ -480,27 +481,70 @@ export const CONFIG = {
 } as const;
 
 /**
- * Pattern preference structure
+ * Pattern preference structure.
+ * `tables` holds stable fingerprints (strings). Legacy number[] may still be
+ * present in storage until resaved.
  */
 export interface PatternPreference {
   id: string;
   pattern: string;
   domain: string;
   createdAt: number;
-  tables: number[];
+  tables: string[] | number[];
+}
+
+/**
+ * Whether a stored prefs array is legacy numeric DOM indices.
+ */
+export function isLegacyNumericIds(ids: unknown[]): ids is number[] {
+  return (
+    ids.length > 0 &&
+    ids.every(id => typeof id === 'number' && Number.isFinite(id))
+  );
+}
+
+/**
+ * Maps saved preference ids onto current table fingerprints.
+ * - String fingerprints: keep if present on current tables
+ * - Legacy number indices: best-effort map by extract order when index is in range
+ */
+export function resolveSavedTableIds(
+  saved: Array<string | number> | null | undefined,
+  currentTables: Array<{ id: string }>
+): Set<string> {
+  const resolved = new Set<string>();
+  if (!saved || saved.length === 0) return resolved;
+
+  const currentIds = new Set(currentTables.map(t => t.id));
+
+  if (isLegacyNumericIds(saved as unknown[])) {
+    for (const index of saved as number[]) {
+      if (Number.isInteger(index) && index >= 0 && index < currentTables.length) {
+        resolved.add(currentTables[index].id);
+      }
+    }
+    return resolved;
+  }
+
+  for (const id of saved) {
+    const key = String(id);
+    if (currentIds.has(key)) {
+      resolved.add(key);
+    }
+  }
+  return resolved;
 }
 
 /**
  * Gets matching table IDs from pattern preferences based on URL.
- * @param url - The current URL
- * @param patternPrefs - Array of pattern preferences
- * @returns Set of table IDs that match the URL via patterns
+ * Returns raw stored ids (string fingerprints or legacy numbers).
+ * Call resolveSavedTableIds with current tables to map onto fingerprints.
  */
 export function getMatchingPatternTables(
   url: string,
   patternPrefs: PatternPreference[]
-): Set<number> {
-  const matchedIds = new Set<number>();
+): Set<string | number> {
+  const matchedIds = new Set<string | number>();
   for (const pref of patternPrefs) {
     if (urlMatchesPattern(url, pref.pattern)) {
       pref.tables.forEach(id => matchedIds.add(id));

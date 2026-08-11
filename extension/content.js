@@ -4,10 +4,6 @@
   var CONFIG = {
     HIGHLIGHT_DEBOUNCE_DELAY: 500
   };
-  function buildHeadingCache() {
-    const allHeadings = document.querySelectorAll("h1, h2, h3, h4, h5, h6");
-    return Array.from(allHeadings);
-  }
   function findClosestHeading(table, headings) {
     let closestHeading = null;
     for (let i = headings.length - 1; i >= 0; i--) {
@@ -142,18 +138,100 @@
     if (cells.length === 0) return true;
     return cells.every((cell) => cell.tagName === "TH");
   }
+  function isPureLinkRowTable(table) {
+    const rows = Array.from(table.rows);
+    if (rows.length !== 1) return false;
+    const cells = Array.from(rows[0].cells);
+    if (cells.length < 2) return false;
+    for (const cell of cells) {
+      const clone = cell.cloneNode(true);
+      clone.querySelectorAll("table").forEach((nested) => nested.remove());
+      clone.querySelectorAll("a").forEach((a) => a.remove());
+      const leftover = normalizeText(clone.textContent);
+      if (leftover) return false;
+    }
+    const anyLinkText = cells.some((cell) => {
+      const anchors = cell.querySelectorAll("a");
+      return Array.from(anchors).some((a) => normalizeText(a.textContent));
+    });
+    return anyLinkText;
+  }
+  function isAllEmptyGrid(tableData) {
+    if (tableData.length === 0) return true;
+    return tableData.every((row) => row.every((cell) => !cell || !cell.trim()));
+  }
   function shouldIncludeTable(table, tableData) {
     const role = (table.getAttribute("role") || "").toLowerCase().trim();
     if (role === "presentation" || role === "none") {
       return false;
     }
     if (tableData.length === 0) return false;
+    if (isAllEmptyGrid(tableData)) return false;
     if (tableData.length === 1 && tableData[0].length <= 1) {
+      return false;
+    }
+    if (isPureLinkRowTable(table)) {
       return false;
     }
     return true;
   }
-  function resolveTableHeading(table, headings) {
+  function shortHash(input) {
+    let hash = 5381;
+    for (let i = 0; i < input.length; i++) {
+      hash = (hash << 5) + hash + input.charCodeAt(i) | 0;
+    }
+    return (hash >>> 0).toString(36);
+  }
+  function computeTableFingerprint(table, heading, data, framePath = "") {
+    const rows = data.length;
+    const cols = data[0]?.length ?? 0;
+    const firstRow = (data[0] ?? []).slice(0, 8).join("");
+    const secondRow = (data[1] ?? []).slice(0, 4).join("");
+    const elId = table.id || "";
+    const raw = `${heading}|${rows}x${cols}|${firstRow}|${secondRow}|${elId}|${framePath}`;
+    return shortHash(raw);
+  }
+  function collectTablesFromDocument(root = document, framePath = "") {
+    const results = [];
+    const tables = root.querySelectorAll("table");
+    tables.forEach((table) => {
+      results.push({ table, framePath });
+    });
+    const iframes = root.querySelectorAll("iframe");
+    iframes.forEach((iframe, index) => {
+      try {
+        const doc = iframe.contentDocument;
+        if (!doc) return;
+        const childPath = framePath ? `${framePath}/iframe[${index}]` : `iframe[${index}]`;
+        results.push(...collectTablesFromDocument(doc, childPath));
+      } catch {
+      }
+    });
+    return results;
+  }
+  function getTableByFingerprint(fingerprint, cache) {
+    if (cache instanceof Map) {
+      const hit = cache.get(fingerprint);
+      if (hit) return hit;
+    } else if (Array.isArray(cache)) {
+      const hit = cache.find(
+        (t) => t.dataset.table2mdId === fingerprint || t.dataset.tableId === fingerprint
+      );
+      if (hit) return hit;
+    }
+    const collected = collectTablesFromDocument(document);
+    for (const { table } of collected) {
+      if (table.dataset.table2mdId === fingerprint || table.dataset.tableId === fingerprint) {
+        return table;
+      }
+    }
+    return void 0;
+  }
+  function buildHeadingCacheForDocument(doc) {
+    const allHeadings = doc.querySelectorAll("h1, h2, h3, h4, h5, h6");
+    return Array.from(allHeadings);
+  }
+  function resolveTableHeadingInDocument(table, headings, doc) {
     const caption = table.caption;
     if (caption) {
       const captionText = normalizeText(caption.textContent);
@@ -166,7 +244,7 @@
       const ids = labelledBy.trim().split(/\s+/).filter(Boolean);
       const parts = [];
       for (const id of ids) {
-        const el = document.getElementById(id);
+        const el = doc.getElementById(id);
         const text = normalizeText(el?.textContent);
         if (text) parts.push(text);
       }
@@ -177,29 +255,52 @@
     if (headingText) return headingText;
     return "Untitled Table";
   }
-  function extractTablesFromDocument() {
+  function extractTablesFromDocument(root = document) {
     const tables = [];
-    const allTables = document.querySelectorAll("table");
-    const headings = buildHeadingCache();
-    let nextId = 0;
-    allTables.forEach((table) => {
+    const collected = collectTablesFromDocument(root);
+    const headingCacheByDoc = /* @__PURE__ */ new WeakMap();
+    const getHeadings = (doc) => {
+      let cached = headingCacheByDoc.get(doc);
+      if (!cached) {
+        cached = buildHeadingCacheForDocument(doc);
+        headingCacheByDoc.set(doc, cached);
+      }
+      return cached;
+    };
+    const usedFingerprints = /* @__PURE__ */ new Set();
+    for (const { table, framePath } of collected) {
       const tableData = extractTableData(table);
       if (!shouldIncludeTable(table, tableData)) {
-        return;
+        delete table.dataset.table2mdId;
+        delete table.dataset.tableId;
+        continue;
       }
-      table.dataset.tableId = String(nextId);
+      const ownerDoc = table.ownerDocument || root;
+      const headings = getHeadings(ownerDoc);
+      const heading = resolveTableHeadingInDocument(table, headings, ownerDoc);
+      const baseFingerprint = computeTableFingerprint(
+        table,
+        heading,
+        tableData,
+        framePath
+      );
+      let fingerprint = baseFingerprint;
+      let n = 1;
+      while (usedFingerprints.has(fingerprint)) {
+        n += 1;
+        fingerprint = `${baseFingerprint}#${n}`;
+      }
+      usedFingerprints.add(fingerprint);
+      table.dataset.table2mdId = fingerprint;
+      table.dataset.tableId = fingerprint;
       tables.push({
-        id: nextId,
-        heading: resolveTableHeading(table, headings),
+        id: fingerprint,
+        heading,
         data: tableData,
         firstRowIsHeader: detectFirstRowIsHeader(table)
       });
-      nextId += 1;
-    });
+    }
     return tables;
-  }
-  function getTableById(tableId, cachedTables = []) {
-    return cachedTables[tableId] ?? document.querySelectorAll("table")[tableId];
   }
   function injectFlashStyles() {
     if (document.getElementById("table2md-flash-styles")) return;
@@ -269,18 +370,32 @@
   if (!(NS + "cachedTables" in window)) {
     window[NS + "cachedTables"] = [];
   }
+  if (!(NS + "tableMap" in window)) {
+    window[NS + "tableMap"] = /* @__PURE__ */ new Map();
+  }
   if (!(NS + "headingCache" in window)) {
     window[NS + "headingCache"] = null;
   }
   function extractTables() {
     const tables = extractTablesFromDocument();
-    const allTables = Array.from(document.querySelectorAll("table"));
-    window[NS + "cachedTables"] = allTables;
+    const tableMap = /* @__PURE__ */ new Map();
+    for (const { table } of collectTablesFromDocument()) {
+      const id = table.dataset.table2mdId || table.dataset.tableId;
+      if (id) {
+        tableMap.set(id, table);
+      }
+    }
+    window[NS + "tableMap"] = tableMap;
+    window[NS + "cachedTables"] = Array.from(tableMap.values());
     window[NS + "headingCache"] = null;
     return tables;
   }
   function getTableByIdWithCache(tableId) {
-    return getTableById(tableId, window[NS + "cachedTables"]);
+    const map = window[NS + "tableMap"];
+    if (map?.has(tableId)) {
+      return map.get(tableId);
+    }
+    return getTableByFingerprint(tableId, map);
   }
   function flashTable2(tableId) {
     const table = getTableByIdWithCache(tableId);
@@ -299,7 +414,9 @@
     window[NS + "debouncedUnflash"] = createDebouncedHighlight(unflashTable2);
   }
   function clearAllHighlightsFromCache() {
-    clearAllHighlights(window[NS + "cachedTables"]);
+    const map = window[NS + "tableMap"];
+    const cached = map && map.size > 0 ? Array.from(map.values()) : window[NS + "cachedTables"];
+    clearAllHighlights(cached);
   }
   injectFlashStyles();
   chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
@@ -312,12 +429,12 @@
       sendResponse({ tables });
     }
     if (request.action === "flashTable") {
-      window[NS + "debouncedFlash"](request.tableId);
+      window[NS + "debouncedFlash"](String(request.tableId));
       sendResponse({ status: "ok" });
       return true;
     }
     if (request.action === "unflashTable") {
-      window[NS + "debouncedUnflash"](request.tableId);
+      window[NS + "debouncedUnflash"](String(request.tableId));
       sendResponse({ status: "ok" });
       return true;
     }

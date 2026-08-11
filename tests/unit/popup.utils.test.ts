@@ -15,6 +15,8 @@ import {
   formatToMarkdown,
   sanitizeFilename,
   getMatchingPatternTables,
+  resolveSavedTableIds,
+  isLegacyNumericIds,
   formatToCSV,
   calculateDataSize,
   formatFileSize,
@@ -378,7 +380,7 @@ describe('escapeMarkdownCell', () => {
 describe('formatToMarkdown', () => {
   it('should format single table with header and one row', () => {
     const tables: TableData[] = [{
-      id: 1,
+      id: '1',
       heading: 'Test Table',
       data: [['Name', 'Age'], ['Alice', '30']]
     }];
@@ -388,7 +390,7 @@ describe('formatToMarkdown', () => {
 
   it('should format single table with multiple rows', () => {
     const tables: TableData[] = [{
-      id: 1,
+      id: '1',
       heading: 'Users',
       data: [['Name', 'Age'], ['Alice', '30'], ['Bob', '25'], ['Charlie', '35']]
     }];
@@ -400,7 +402,7 @@ describe('formatToMarkdown', () => {
 
   it('should format table with multiple columns', () => {
     const tables: TableData[] = [{
-      id: 1,
+      id: '1',
       heading: 'Product',
       data: [['ID', 'Name', 'Price', 'Stock'], ['1', 'Widget', '$10', '100']]
     }];
@@ -410,8 +412,8 @@ describe('formatToMarkdown', () => {
 
   it('should format multiple tables with separator', () => {
     const tables: TableData[] = [
-      { id: 1, heading: 'Table 1', data: [['A'], ['1']] },
-      { id: 2, heading: 'Table 2', data: [['B'], ['2']] }
+      { id: '1', heading: 'Table 1', data: [['A'], ['1']] },
+      { id: '2', heading: 'Table 2', data: [['B'], ['2']] }
     ];
     const result = formatToMarkdown(tables);
     expect(result).toContain('## Table 1');
@@ -421,7 +423,7 @@ describe('formatToMarkdown', () => {
 
   it('should handle empty table data', () => {
     const tables: TableData[] = [{
-      id: 1,
+      id: '1',
       heading: 'Empty Table',
       data: []
     }];
@@ -431,7 +433,7 @@ describe('formatToMarkdown', () => {
 
   it('should handle table with only header row', () => {
     const tables: TableData[] = [{
-      id: 1,
+      id: '1',
       heading: 'Header Only',
       data: [['Col1', 'Col2', 'Col3']]
     }];
@@ -442,7 +444,7 @@ describe('formatToMarkdown', () => {
 
   it('should escape pipes in markdown cells', () => {
     const tables: TableData[] = [{
-      id: 1,
+      id: '1',
       heading: 'Special Chars',
       data: [['Text', 'Value'], ['|Pipe|', '[Link](url)']]
     }];
@@ -453,7 +455,7 @@ describe('formatToMarkdown', () => {
 
   it('should collapse newlines in markdown cells', () => {
     const tables: TableData[] = [{
-      id: 1,
+      id: '1',
       heading: 'Multiline',
       data: [['Col'], ['line1\nline2\r\nline3']]
     }];
@@ -464,7 +466,7 @@ describe('formatToMarkdown', () => {
 
   it('should treat first row as body when firstRowIsHeader is false', () => {
     const tables: TableData[] = [{
-      id: 1,
+      id: '1',
       heading: 'Data Only',
       data: [['Alice', '30'], ['Bob', '25']],
       firstRowIsHeader: false
@@ -478,7 +480,7 @@ describe('formatToMarkdown', () => {
 
   it('should allow global firstRowIsHeader override', () => {
     const tables: TableData[] = [{
-      id: 1,
+      id: '1',
       heading: 'Override',
       data: [['Name', 'Age'], ['Alice', '30']],
       firstRowIsHeader: true
@@ -491,7 +493,7 @@ describe('formatToMarkdown', () => {
 
   it('should handle empty cells', () => {
     const tables: TableData[] = [{
-      id: 1,
+      id: '1',
       heading: 'Empty Cells',
       data: [['A', 'B', 'C'], ['1', '', '3'], ['', '2', '']]
     }];
@@ -502,7 +504,7 @@ describe('formatToMarkdown', () => {
 
   it('should trim whitespace from cells', () => {
     const tables: TableData[] = [{
-      id: 1,
+      id: '1',
       heading: 'Whitespace',
       data: [['  A  ', '  B  '], ['  C  ', '  D  ']]
     }];
@@ -514,7 +516,7 @@ describe('formatToMarkdown', () => {
   it('should handle very long tables', () => {
     const rows = Array.from({ length: 100 }, (_, i) => [`Row${i}`, `Value${i}`]);
     const tables: TableData[] = [{
-      id: 1,
+      id: '1',
       heading: 'Large Table',
       data: [['Index', 'Value'], ...rows]
     }];
@@ -578,6 +580,35 @@ describe('sanitizeFilename', () => {
 
   it('should handle mixed case', () => {
     expect(sanitizeFilename('MyFile Name')).toBe('MyFile-Name');
+  });
+});
+
+describe('resolveSavedTableIds', () => {
+  const current = [
+    { id: 'fp-a' },
+    { id: 'fp-b' },
+    { id: 'fp-c' },
+  ];
+
+  it('maps legacy numeric indices by extract order', () => {
+    expect(isLegacyNumericIds([0, 2])).toBe(true);
+    const resolved = resolveSavedTableIds([0, 2], current);
+    expect(resolved).toEqual(new Set(['fp-a', 'fp-c']));
+  });
+
+  it('keeps matching string fingerprints', () => {
+    const resolved = resolveSavedTableIds(['fp-b', 'missing'], current);
+    expect(resolved).toEqual(new Set(['fp-b']));
+  });
+
+  it('returns empty for null/empty saved', () => {
+    expect(resolveSavedTableIds(null, current).size).toBe(0);
+    expect(resolveSavedTableIds([], current).size).toBe(0);
+  });
+
+  it('ignores out-of-range legacy indices', () => {
+    const resolved = resolveSavedTableIds([0, 99], current);
+    expect(resolved).toEqual(new Set(['fp-a']));
   });
 });
 
@@ -669,7 +700,7 @@ describe('getMatchingPatternTables', () => {
 describe('formatToCSV', () => {
   it('should format a simple table to CSV with heading prefix', () => {
     const tables: TableData[] = [
-      { id: 0, heading: 'Test', data: [['Name', 'Age'], ['Alice', '30'], ['Bob', '25']] }
+      { id: '0', heading: 'Test', data: [['Name', 'Age'], ['Alice', '30'], ['Bob', '25']] }
     ];
     const result = formatToCSV(tables);
     expect(result).toHaveLength(1);
@@ -678,7 +709,7 @@ describe('formatToCSV', () => {
 
   it('should escape cells containing commas', () => {
     const tables: TableData[] = [
-      { id: 0, heading: 'Test', data: [['Name', 'Location'], ['Alice', 'New York, NY']] }
+      { id: '0', heading: 'Test', data: [['Name', 'Location'], ['Alice', 'New York, NY']] }
     ];
     const result = formatToCSV(tables);
     expect(result[0]).toBe('Test\nName,Location\nAlice,"New York, NY"');
@@ -686,7 +717,7 @@ describe('formatToCSV', () => {
 
   it('should escape double quotes by doubling them', () => {
     const tables: TableData[] = [
-      { id: 0, heading: 'Test', data: [['Quote'], ['She said "hello"']] }
+      { id: '0', heading: 'Test', data: [['Quote'], ['She said "hello"']] }
     ];
     const result = formatToCSV(tables);
     expect(result[0]).toBe('Test\nQuote\n"She said ""hello"""');
@@ -694,7 +725,7 @@ describe('formatToCSV', () => {
 
   it('should escape cells containing newlines', () => {
     const tables: TableData[] = [
-      { id: 0, heading: 'Test', data: [['Text'], ['Line 1\nLine 2']] }
+      { id: '0', heading: 'Test', data: [['Text'], ['Line 1\nLine 2']] }
     ];
     const result = formatToCSV(tables);
     expect(result[0]).toBe('Test\nText\n"Line 1\nLine 2"');
@@ -702,8 +733,8 @@ describe('formatToCSV', () => {
 
   it('should return multiple CSV strings for multiple tables', () => {
     const tables: TableData[] = [
-      { id: 0, heading: 'T1', data: [['A'], ['1']] },
-      { id: 1, heading: 'T2', data: [['B'], ['2']] }
+      { id: '0', heading: 'T1', data: [['A'], ['1']] },
+      { id: '1', heading: 'T2', data: [['B'], ['2']] }
     ];
     const result = formatToCSV(tables);
     expect(result).toHaveLength(2);
@@ -713,7 +744,7 @@ describe('formatToCSV', () => {
 
   it('should trim whitespace from cells', () => {
     const tables: TableData[] = [
-      { id: 0, heading: 'Test', data: [['  A  ', '  B  '], ['  C  ', '  D  ']] }
+      { id: '0', heading: 'Test', data: [['  A  ', '  B  '], ['  C  ', '  D  ']] }
     ];
     const result = formatToCSV(tables);
     expect(result[0]).toBe('Test\nA,B\nC,D');
@@ -721,7 +752,7 @@ describe('formatToCSV', () => {
 
   it('should handle empty cells', () => {
     const tables: TableData[] = [
-      { id: 0, heading: 'Test', data: [['A', 'B', 'C'], ['1', '', '3'], ['', '2', '']] }
+      { id: '0', heading: 'Test', data: [['A', 'B', 'C'], ['1', '', '3'], ['', '2', '']] }
     ];
     const result = formatToCSV(tables);
     expect(result[0]).toBe('Test\nA,B,C\n1,,3\n,2,');
@@ -729,7 +760,7 @@ describe('formatToCSV', () => {
 
   it('should handle table with only header row', () => {
     const tables: TableData[] = [
-      { id: 0, heading: 'Header Only', data: [['Col1', 'Col2', 'Col3']] }
+      { id: '0', heading: 'Header Only', data: [['Col1', 'Col2', 'Col3']] }
     ];
     const result = formatToCSV(tables);
     expect(result[0]).toBe('Header Only\nCol1,Col2,Col3');
@@ -737,7 +768,7 @@ describe('formatToCSV', () => {
 
   it('should handle empty table data (heading only)', () => {
     const tables: TableData[] = [{
-      id: 0,
+      id: '0',
       heading: 'Empty Table',
       data: []
     }];

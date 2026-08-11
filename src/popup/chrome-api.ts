@@ -250,12 +250,12 @@ export interface ExtractTablesMessage {
 
 export interface FlashTableMessage {
   action: 'flashTable';
-  tableId: number;
+  tableId: string;
 }
 
 export interface UnflashTableMessage {
   action: 'unflashTable';
-  tableId: number;
+  tableId: string;
 }
 
 export interface ClearHighlightsMessage {
@@ -337,14 +337,14 @@ export class ContentScriptClient {
   /**
    * Flashes a table in the content page
    */
-  async flashTable(tabId: number, tableId: number): Promise<void> {
+  async flashTable(tabId: number, tableId: string): Promise<void> {
     await this.tabs.sendMessage(tabId, { action: 'flashTable', tableId });
   }
 
   /**
    * Unflashes a table in the content page
    */
-  async unflashTable(tabId: number, tableId: number): Promise<void> {
+  async unflashTable(tabId: number, tableId: string): Promise<void> {
     await this.tabs.sendMessage(tabId, { action: 'unflashTable', tableId });
   }
 

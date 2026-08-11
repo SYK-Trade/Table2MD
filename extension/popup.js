@@ -272,6 +272,29 @@ ${rows.join("\n")}`;
     FLASH_TIMEOUT: 1e3,
     MAX_FILENAME_LENGTH: 200
   };
+  function isLegacyNumericIds(ids) {
+    return ids.length > 0 && ids.every((id) => typeof id === "number" && Number.isFinite(id));
+  }
+  function resolveSavedTableIds(saved, currentTables) {
+    const resolved = /* @__PURE__ */ new Set();
+    if (!saved || saved.length === 0) return resolved;
+    const currentIds = new Set(currentTables.map((t) => t.id));
+    if (isLegacyNumericIds(saved)) {
+      for (const index of saved) {
+        if (Number.isInteger(index) && index >= 0 && index < currentTables.length) {
+          resolved.add(currentTables[index].id);
+        }
+      }
+      return resolved;
+    }
+    for (const id of saved) {
+      const key = String(id);
+      if (currentIds.has(key)) {
+        resolved.add(key);
+      }
+    }
+    return resolved;
+  }
   function getMatchingPatternTables(url, patternPrefs) {
     const matchedIds = /* @__PURE__ */ new Set();
     for (const pref of patternPrefs) {
@@ -384,8 +407,8 @@ ${rows.join("\n")}`;
     return new Promise((resolve) => {
       chrome.storage.sync.get(key, (result) => {
         if (Object.prototype.hasOwnProperty.call(result, key)) {
-          const savedIds = result[key];
-          resolve(new Set(savedIds || []));
+          const savedIds = result[key] || [];
+          resolve(savedIds);
         } else {
           resolve(null);
         }
@@ -836,7 +859,7 @@ ${rows.join("\n")}`;
     }
     return { tab, tables: response.tables || [] };
   }
-  async function loadSavedPreferences(domain) {
+  async function loadSavedPreferences(domain, currentTables = extractedTables) {
     if (!domain) return { savedPreferences: null, prefsEnabled: true };
     const [domainPrefs, prefsEnabled, patternPrefs] = await Promise.all([
       loadPreferences(domain),
@@ -844,23 +867,27 @@ ${rows.join("\n")}`;
       loadAllPatternPreferences()
     ]);
     const patternTables = getMatchingPatternTables(currentTabUrl, patternPrefs);
-    const mergedPreferences = /* @__PURE__ */ new Set([
+    if (domainPrefs === null && patternTables.size === 0) {
+      return { savedPreferences: null, prefsEnabled };
+    }
+    const mergedRaw = [
       ...domainPrefs || [],
-      ...patternTables
-    ]);
+      ...Array.from(patternTables)
+    ];
+    const mergedPreferences = resolveSavedTableIds(mergedRaw, currentTables);
     return { savedPreferences: mergedPreferences, prefsEnabled };
   }
   function createTablePreviewElement(table, tabId, savedPreferences) {
     const tableDiv = document.createElement("div");
     tableDiv.className = "table-preview";
-    tableDiv.dataset.tableId = String(table.id);
+    tableDiv.dataset.tableId = table.id;
     const label = document.createElement("label");
     label.className = "table-checkbox-label";
     const checkbox = document.createElement("input");
     checkbox.type = "checkbox";
     checkbox.className = "table-checkbox";
     checkbox.checked = savedPreferences !== null ? savedPreferences.has(table.id) : true;
-    checkbox.dataset.tableId = String(table.id);
+    checkbox.dataset.tableId = table.id;
     const checkmark = document.createElement("span");
     checkmark.className = "checkmark";
     label.appendChild(checkbox);
@@ -956,15 +983,19 @@ ${rows.join("\n")}`;
     copyBtn.disabled = true;
     selectedTables.clear();
     tableList.classList.remove("visible");
+    const refreshBtnEl = document.getElementById("refreshTablesBtn");
+    if (refreshBtnEl) refreshBtnEl.disabled = true;
     try {
       const { tab, tables } = await loadTableData();
       extractedTables = tables;
+      if (refreshBtnEl) refreshBtnEl.disabled = false;
       if (tables.length === 0) {
         statusDiv.textContent = "No tables found on this page.";
         statusDiv.className = "status warning";
+        tableList.classList.add("visible");
         return;
       }
-      const { savedPreferences } = await loadSavedPreferences(currentDomain);
+      const { savedPreferences } = await loadSavedPreferences(currentDomain, tables);
       statusDiv.textContent = "";
       statusDiv.className = "status";
       downloadBtn.disabled = false;
@@ -1007,6 +1038,7 @@ ${rows.join("\n")}`;
       statusDiv.textContent = "Error: Please refresh the page and try again.";
       statusDiv.className = "status error";
       console.error("Extraction error:", error);
+      if (refreshBtnEl) refreshBtnEl.disabled = false;
     }
   }
   function updateSelectAllCheckbox() {
@@ -1106,7 +1138,7 @@ ${rows.join("\n")}`;
       const checked = e.currentTarget.checked;
       checkboxes.forEach((checkboxEl) => {
         const checkbox = checkboxEl;
-        const tableId = parseInt(checkbox.dataset.tableId);
+        const tableId = checkbox.dataset.tableId;
         checkbox.checked = checked;
         if (checked) {
           selectedTables.add(tableId);
@@ -1116,6 +1148,19 @@ ${rows.join("\n")}`;
       });
       updateSelectionCounter();
     });
+    const refreshBtn = document.getElementById("refreshTablesBtn");
+    if (refreshBtn) {
+      refreshBtn.addEventListener("click", async () => {
+        refreshBtn.disabled = true;
+        try {
+          await extractTables();
+        } finally {
+          if (refreshBtn.disabled) {
+            refreshBtn.disabled = false;
+          }
+        }
+      });
+    }
     getElementById("managePrefsBtn").addEventListener("click", showPreferencesPanel);
     getElementById("closePrefsBtn").addEventListener("click", hidePreferencesPanel);
     getElementById("preferencesPanel").addEventListener("click", (e) => {

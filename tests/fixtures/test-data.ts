@@ -21,7 +21,7 @@ export interface PatternPreference {
  */
 export const sampleTables: TableData[] = [
   {
-    id: 0,
+    id: '0',
     heading: 'User Data',
     data: [
       ['ID', 'Name', 'Email', 'Role'],
@@ -31,7 +31,7 @@ export const sampleTables: TableData[] = [
     ]
   },
   {
-    id: 1,
+    id: '1',
     heading: 'Product Catalog',
     data: [
       ['Product ID', 'Product Name', 'Price', 'Stock', 'Category'],
@@ -41,7 +41,7 @@ export const sampleTables: TableData[] = [
     ]
   },
   {
-    id: 2,
+    id: '2',
     heading: 'Nested Section - Sales Data',
     data: [
       ['Quarter', 'Revenue', 'Growth'],
@@ -50,7 +50,7 @@ export const sampleTables: TableData[] = [
     ]
   },
   {
-    id: 3,
+    id: '3',
     heading: 'Table with Special Characters',
     data: [
       ['Symbol', 'Description', 'Example'],
@@ -61,7 +61,7 @@ export const sampleTables: TableData[] = [
     ]
   },
   {
-    id: 4,
+    id: '4',
     heading: 'Mixed Header Table',
     data: [
       ['Category', 'Item', 'Value'],
@@ -173,7 +173,7 @@ export const sampleMergedPreferences = {
  */
 export const mockTabs = {
   active: {
-    id: 1,
+    id: '1',
     url: 'https://example.com/page',
     title: 'Example Page',
     active: true,
@@ -185,7 +185,7 @@ export const mockTabs = {
     status: 'complete' as const
   },
   invalid: {
-    id: 2,
+    id: '2',
     url: 'chrome://settings',
     title: 'Settings',
     active: true,

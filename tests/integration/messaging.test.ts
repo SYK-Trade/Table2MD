@@ -18,7 +18,7 @@ describe('TabsAPI Integration Tests', () => {
   describe('getActiveTab', () => {
     it('should return the active tab', async () => {
       const mockTab = {
-        id: 1,
+        id: '1',
         url: 'https://example.com',
         title: 'Example Page',
         active: true,
@@ -282,8 +282,8 @@ describe('ContentScriptClient Integration Tests', () => {
   describe('extractTables', () => {
     it('should send extractTables action', async () => {
       const mockTables = [
-        { id: 0, heading: 'Table 1', data: [['A', 'B']] },
-        { id: 1, heading: 'Table 2', data: [['C', 'D']] }
+        { id: '0', heading: 'Table 1', data: [['A', 'B']] },
+        { id: '1', heading: 'Table 2', data: [['C', 'D']] }
       ];
 
       mockChromeAPI.tabs.sendMessage = vi.fn((tabId, message, callback) => {

@@ -14,12 +14,16 @@ import {
   countHeaderRows,
   mergeHeaderRows,
   getTableById,
+  getTableByFingerprint,
+  collectTablesFromDocument,
+  computeTableFingerprint,
   injectFlashStyles,
   flashTable,
   unflashTable,
   clearAllHighlights,
   createDebouncedHighlight,
   shouldIncludeTable,
+  isPureLinkRowTable,
   CONFIG
 } from '@/content/table-extractor';
 
@@ -621,6 +625,44 @@ describe('shouldIncludeTable', () => {
     const table = document.querySelector('table') as HTMLTableElement;
     expect(shouldIncludeTable(table, [['A', 'B'], ['1', '2']])).toBe(true);
   });
+
+  it('should exclude all-empty grids', () => {
+    document.body.innerHTML = `
+      <table>
+        <tr><td></td><td></td></tr>
+        <tr><td></td><td></td></tr>
+      </table>
+    `;
+    const table = document.querySelector('table') as HTMLTableElement;
+    expect(shouldIncludeTable(table, [['', ''], ['', '']])).toBe(false);
+  });
+
+  it('should exclude single-row pure-link nav tables', () => {
+    document.body.innerHTML = `
+      <table>
+        <tr>
+          <td><a href="/">Home</a></td>
+          <td><a href="/about">About</a></td>
+          <td><a href="/contact">Contact</a></td>
+        </tr>
+      </table>
+    `;
+    const table = document.querySelector('table') as HTMLTableElement;
+    expect(isPureLinkRowTable(table)).toBe(true);
+    expect(shouldIncludeTable(table, [['Home', 'About', 'Contact']])).toBe(false);
+  });
+
+  it('should include multi-row tables that contain links', () => {
+    document.body.innerHTML = `
+      <table>
+        <tr><th>Name</th><th>Link</th></tr>
+        <tr><td>Docs</td><td><a href="/docs">Open</a></td></tr>
+      </table>
+    `;
+    const table = document.querySelector('table') as HTMLTableElement;
+    expect(isPureLinkRowTable(table)).toBe(false);
+    expect(shouldIncludeTable(table, [['Name', 'Link'], ['Docs', 'Open']])).toBe(true);
+  });
 });
 
 describe('extractTablesFromDocument', () => {
@@ -680,27 +722,47 @@ describe('extractTablesFromDocument', () => {
     expect(result[0].firstRowIsHeader).toBe(true);
   });
 
-  it('should assign sequential IDs starting from 0', () => {
+  it('should assign stable string fingerprint ids', () => {
     document.body.innerHTML = `
       <table><tr><td>A</td><td>1</td></tr></table>
       <table><tr><td>B</td><td>2</td></tr></table>
       <table><tr><td>C</td><td>3</td></tr></table>
     `;
     const result = extractTablesFromDocument();
-    expect(result[0].id).toBe(0);
-    expect(result[1].id).toBe(1);
-    expect(result[2].id).toBe(2);
+    expect(result).toHaveLength(3);
+    expect(typeof result[0].id).toBe('string');
+    expect(result[0].id.length).toBeGreaterThan(0);
+    // Distinct content → distinct fingerprints
+    expect(new Set(result.map(t => t.id)).size).toBe(3);
   });
 
-  it('should store table ID in dataset', () => {
+  it('should keep fingerprint stable across DOM order shifts', () => {
+    document.body.innerHTML = `
+      <table id="keep"><tr><td>Keep</td><td>Me</td></tr></table>
+    `;
+    const first = extractTablesFromDocument();
+    const keepId = first[0].id;
+
+    // Insert layout noise before the data table
+    document.body.innerHTML = `
+      <table role="presentation"><tr><td>Nav</td><td>Home</td></tr></table>
+      <table id="keep"><tr><td>Keep</td><td>Me</td></tr></table>
+    `;
+    const second = extractTablesFromDocument();
+    expect(second).toHaveLength(1);
+    expect(second[0].id).toBe(keepId);
+  });
+
+  it('should store fingerprint in dataset', () => {
     document.body.innerHTML = `
       <table><tr><td>A</td><td>1</td></tr></table>
       <table><tr><td>B</td><td>2</td></tr></table>
     `;
-    extractTablesFromDocument();
+    const result = extractTablesFromDocument();
     const tables = document.querySelectorAll('table');
-    expect(tables[0].dataset.tableId).toBe('0');
-    expect(tables[1].dataset.tableId).toBe('1');
+    expect(tables[0].dataset.table2mdId).toBe(result[0].id);
+    expect(tables[0].dataset.tableId).toBe(result[0].id);
+    expect(tables[1].dataset.table2mdId).toBe(result[1].id);
   });
 
   it('should skip role=presentation and 1x1 decorative tables', () => {
@@ -712,6 +774,46 @@ describe('extractTablesFromDocument', () => {
     const result = extractTablesFromDocument();
     expect(result).toHaveLength(1);
     expect(result[0].data).toEqual([['Keep', 'Me']]);
+  });
+
+  it('should skip pure-link single-row nav tables', () => {
+    document.body.innerHTML = `
+      <table>
+        <tr>
+          <td><a href="/">Home</a></td>
+          <td><a href="/x">More</a></td>
+        </tr>
+      </table>
+      <table><tr><td>Keep</td><td>Me</td></tr></table>
+    `;
+    const result = extractTablesFromDocument();
+    expect(result).toHaveLength(1);
+    expect(result[0].data).toEqual([['Keep', 'Me']]);
+  });
+
+  it('should extract tables from same-origin iframes', () => {
+    document.body.innerHTML = `
+      <table id="main"><tr><td>Main</td><td>1</td></tr></table>
+      <iframe id="frame"></iframe>
+    `;
+    const iframe = document.getElementById('frame') as HTMLIFrameElement;
+    const doc = iframe.contentDocument!;
+    doc.open();
+    doc.write(`<!DOCTYPE html><html><body>
+      <h2>Iframe Table</h2>
+      <table id="frame-table"><tr><th>Col</th><th>Val</th></tr><tr><td>Inside</td><td>99</td></tr></table>
+    </body></html>`);
+    doc.close();
+
+    const result = extractTablesFromDocument();
+    expect(result.length).toBeGreaterThanOrEqual(2);
+    const frameTable = result.find(t => t.data.some(row => row.includes('Inside')));
+    expect(frameTable).toBeDefined();
+    expect(frameTable!.heading).toBe('Iframe Table');
+    expect(frameTable!.data).toEqual([
+      ['Col', 'Val'],
+      ['Inside', '99'],
+    ]);
   });
 
   it('should skip tables with no data rows', () => {
@@ -803,22 +905,22 @@ describe('extractTablesFromDocument', () => {
   });
 });
 
-describe('getTableById', () => {
+describe('getTableById / getTableByFingerprint', () => {
   beforeEach(() => {
     document.body.innerHTML = `
-      <table id="first"><tr><td>A</td></tr></table>
-      <table id="second"><tr><td>B</td></tr></table>
-      <table id="third"><tr><td>C</td></tr></table>
+      <table id="first"><tr><td>A</td><td>1</td></tr></table>
+      <table id="second"><tr><td>B</td><td>2</td></tr></table>
+      <table id="third"><tr><td>C</td><td>3</td></tr></table>
     `;
   });
 
-  it('should get table from cache when available', () => {
+  it('should get table from cache by numeric index (legacy)', () => {
     const cachedTables = Array.from(document.querySelectorAll<HTMLTableElement>('table'));
     const result = getTableById(1, cachedTables);
     expect(result?.id).toBe('second');
   });
 
-  it('should fallback to querySelector when cache is empty', () => {
+  it('should fallback to querySelector when cache is empty (legacy index)', () => {
     const result = getTableById(2, []);
     expect(result?.id).toBe('third');
   });
@@ -829,19 +931,49 @@ describe('getTableById', () => {
     expect(result).toBeUndefined();
   });
 
-  it('should return undefined for out of range ID without cache', () => {
-    const result = getTableById(10, []);
-    expect(result).toBeUndefined();
-  });
-
-  it('should get first table by ID 0', () => {
-    const result = getTableById(0, []);
-    expect(result?.id).toBe('first');
-  });
-
   it('should handle negative IDs', () => {
     const result = getTableById(-1, []);
     expect(result).toBeUndefined();
+  });
+
+  it('should resolve fingerprint after extract', () => {
+    const extracted = extractTablesFromDocument();
+    expect(extracted.length).toBe(3);
+    const fp = extracted[1].id;
+    const found = getTableByFingerprint(fp);
+    expect(found?.id).toBe('second');
+  });
+
+  it('should resolve fingerprint from Map cache', () => {
+    const extracted = extractTablesFromDocument();
+    const map = new Map<string, HTMLTableElement>();
+    for (const { table } of collectTablesFromDocument()) {
+      const id = table.dataset.table2mdId;
+      if (id) map.set(id, table);
+    }
+    const found = getTableByFingerprint(extracted[0].id, map);
+    expect(found?.id).toBe('first');
+  });
+});
+
+describe('computeTableFingerprint', () => {
+  it('is stable for same inputs', () => {
+    document.body.innerHTML = `<table id="t1"><tr><td>A</td><td>B</td></tr></table>`;
+    const table = document.querySelector('table') as HTMLTableElement;
+    const data = [['A', 'B']];
+    const a = computeTableFingerprint(table, 'H', data);
+    const b = computeTableFingerprint(table, 'H', data);
+    expect(a).toBe(b);
+  });
+
+  it('changes when heading or first row changes', () => {
+    document.body.innerHTML = `<table><tr><td>A</td><td>B</td></tr></table>`;
+    const table = document.querySelector('table') as HTMLTableElement;
+    const base = computeTableFingerprint(table, 'H1', [['A', 'B']]);
+    const otherHeading = computeTableFingerprint(table, 'H2', [['A', 'B']]);
+    const otherRow = computeTableFingerprint(table, 'H1', [['X', 'Y']]);
+    expect(base).not.toBe(otherHeading);
+    expect(base).not.toBe(otherRow);
   });
 });
 
@@ -1028,24 +1160,24 @@ describe('createDebouncedHighlight', () => {
     const callback = vi.fn();
     const debounced = createDebouncedHighlight(callback, 100);
 
-    debounced(1);
-    debounced(2);
-    debounced(3);
+    debounced('1');
+    debounced('2');
+    debounced('3');
 
     expect(callback).not.toHaveBeenCalled();
 
     vi.advanceTimersByTime(100);
 
     expect(callback).toHaveBeenCalledTimes(1);
-    expect(callback).toHaveBeenCalledWith(3);
+    expect(callback).toHaveBeenCalledWith('3');
   });
 
   it('should use default delay when not specified', () => {
     const callback = vi.fn();
     const debounced = createDebouncedHighlight(callback);
 
-    debounced(1);
-    debounced(2);
+    debounced('1');
+    debounced('2');
 
     expect(callback).not.toHaveBeenCalled();
 
@@ -1058,9 +1190,9 @@ describe('createDebouncedHighlight', () => {
     const callback = vi.fn();
     const debounced = createDebouncedHighlight(callback, 100);
 
-    debounced(1);
+    debounced('1');
     vi.advanceTimersByTime(50);
-    debounced(2);
+    debounced('2');
     vi.advanceTimersByTime(50);
 
     expect(callback).not.toHaveBeenCalled();
@@ -1068,14 +1200,14 @@ describe('createDebouncedHighlight', () => {
     vi.advanceTimersByTime(50);
 
     expect(callback).toHaveBeenCalledTimes(1);
-    expect(callback).toHaveBeenCalledWith(2);
+    expect(callback).toHaveBeenCalledWith('2');
   });
 
   it('should provide clear method', () => {
     const callback = vi.fn();
     const debounced = createDebouncedHighlight(callback, 100);
 
-    debounced(1);
+    debounced('1');
     debounced.clear();
 
     vi.advanceTimersByTime(100);
@@ -1087,14 +1219,14 @@ describe('createDebouncedHighlight', () => {
     const callback = vi.fn();
     const debounced = createDebouncedHighlight(callback, 100);
 
-    debounced(1);
+    debounced('1');
     debounced.clear();
-    debounced(2);
+    debounced('2');
 
     vi.advanceTimersByTime(100);
 
     expect(callback).toHaveBeenCalledTimes(1);
-    expect(callback).toHaveBeenCalledWith(2);
+    expect(callback).toHaveBeenCalledWith('2');
   });
 
   it('should handle multiple clears', () => {
@@ -1103,7 +1235,7 @@ describe('createDebouncedHighlight', () => {
 
     debounced.clear();
     debounced.clear();
-    debounced(1);
+    debounced('1');
     debounced.clear();
 
     vi.advanceTimersByTime(100);
