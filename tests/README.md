@@ -17,7 +17,8 @@ tests/
 │   ├── property-based-patterns.test.ts
 │   ├── content.extractor.test.ts
 │   ├── table-fixtures-p0.test.ts  # P0 golden MD export pipeline
-│   └── table-fixtures-p1.test.ts  # P1 semantic / selection quality
+│   ├── table-fixtures-p1.test.ts  # P1 semantic / selection quality
+│   └── table-fixtures-p2.test.ts  # P2 completeness / scale
 │
 ├── integration/              # Integration tests (Chrome API mocks)
 │   ├── setup.ts              # Integration setup (storage.sync + local)
@@ -36,13 +37,16 @@ tests/
     ├── test-data.ts          # Shared TS fixtures / snippets
     ├── p0-registry.ts        # P0 intentional specs
     ├── p1-registry.ts        # P1 intentional specs
+    ├── p2-registry.ts        # P2 intentional specs
     ├── gallery/              # Curated HTML tables (stable ids)
     │   ├── 01-basic.html
     │   ├── 02-headers.html
     │   ├── 03-spans.html
     │   ├── 04-messy-text.html
     │   ├── 05-semantics.html
-    │   └── 06-layout-noise.html
+    │   ├── 06-layout-noise.html
+    │   ├── 07-scale.html
+    │   └── 08-completeness.html
     └── expected/             # Golden Markdown per table id
         └── <table-id>.md
 ```
@@ -209,6 +213,38 @@ Sync `expected/*.md` from the P1 registry after intentional spec changes:
 
 ```bash
 node scripts/generate-p1-goldens.mjs
+```
+
+### P2 golden gallery (completeness and scale)
+
+Curated corpus for **wide/tall tables**, **hidden panels**, **SPA re-extract**,
+and **iframe gap** documentation. Specs are hand-authored in `p2-registry.ts`
+and lock **current product behavior** (not future UI rescan / iframe walk).
+
+| Layer | Path |
+| ----- | ---- |
+| Taxonomy / checklist | `tests/TABLE_FIXTURES.md` |
+| **Intentional specs** | `tests/fixtures/p2-registry.ts` |
+| HTML gallery | `tests/fixtures/gallery/07-scale.html`, `08-completeness.html` |
+| Golden Markdown (export fixtures) | `tests/fixtures/expected/*.md` |
+| Automated tests | `tests/unit/table-fixtures-p2.test.ts` |
+
+Export fixtures (`wide-many-columns`, `tall-many-rows`, `display-none`) assert
+the same layers as P0. Behavioral fixtures:
+
+- `late-spa-inject` — absent before DOM append; present after re-extract
+- `same-origin-iframe` — not found on main-document extract (known gap)
+
+Run only the P2 suite:
+
+```bash
+npx vitest run tests/unit/table-fixtures-p2.test.ts
+```
+
+Sync `expected/*.md` from the P2 registry after intentional spec changes:
+
+```bash
+node scripts/generate-p2-goldens.mjs
 ```
 
 ### Sample Tables HTML

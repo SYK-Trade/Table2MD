@@ -1,0 +1,56 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>P2 Gallery — completeness (hidden / spa seed / iframe shell)</title>
+</head>
+<body>
+  <!-- display-none: table in hidden panel — currently still exported (no visibility filter) -->
+  <h2>Display None Panel</h2>
+  <div style="display:none" id="hidden-panel">
+    <table id="display-none">
+      <thead>
+        <tr>
+          <th>Metric</th>
+          <th>Value</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>Hidden Alpha</td>
+          <td>11</td>
+        </tr>
+        <tr>
+          <td>Hidden Beta</td>
+          <td>22</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+
+  <!-- Sibling visible table so document extract still has a keep signal -->
+  <h2>Completeness Keep</h2>
+  <table id="completeness-keep">
+    <thead>
+      <tr>
+        <th>Col</th>
+        <th>Val</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td>Visible</td>
+        <td>1</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <!-- late-spa-inject: intentionally absent from static HTML; test appends the table at runtime -->
+  <h2>Late Spa Inject Host</h2>
+  <div id="spa-host"></div>
+
+  <!-- same-origin-iframe: shell only; test fills iframe contentDocument at runtime -->
+  <h2>Same Origin Iframe Host</h2>
+  <iframe id="iframe-host" title="Same origin iframe host"></iframe>
+</body>
+</html>
