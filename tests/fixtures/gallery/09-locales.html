@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>P3 Gallery — edge locales / out-of-scope</title>
+</head>
+<body>
+  <!-- rtl-text: RTL Arabic + mixed LTR/RTL cells — direction must not mangle logical text -->
+  <h2>Rtl Text</h2>
+  <table id="rtl-text" dir="rtl" lang="ar">
+    <thead>
+      <tr>
+        <th>الاسم</th>
+        <th>القيمة</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td>أحمد</td>
+        <td>12</td>
+      </tr>
+      <tr>
+        <td>Hello مرحبا</td>
+        <td>mixed</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <!-- cjk-text: CJK without spaces — runs must stay continuous (no forced spacing) -->
+  <h2>Cjk Text</h2>
+  <table id="cjk-text" lang="ja">
+    <thead>
+      <tr>
+        <th>名前</th>
+        <th>値</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td>東京駅</td>
+        <td>100</td>
+      </tr>
+      <tr>
+        <td>中华人民共和国</td>
+        <td>北京</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <!-- combining-marks: base + combining diacritics must survive normalizeText (not stripped) -->
+  <h2>Combining Marks</h2>
+  <table id="combining-marks">
+    <thead>
+      <tr>
+        <th>Form</th>
+        <th>Text</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td>combining</td>
+        <!-- cafe + combining acute (U+0301) -->
+        <td>cafe&#x0301;</td>
+      </tr>
+      <tr>
+        <td>tilde</td>
+        <!-- n + combining tilde (U+0303) -->
+        <td>n&#x0303;ino</td>
+      </tr>
+      <tr>
+        <td>precomposed</td>
+        <!-- precomposed e-acute (U+00E9) as control -->
+        <td>caf&#x00E9;</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <!-- locales-keep: positive control so document extract still has a real table -->
+  <h2>Locales Keep</h2>
+  <table id="locales-keep">
+    <thead>
+      <tr>
+        <th>Col</th>
+        <th>Val</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td>Keep</td>
+        <td>1</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <!-- aria-grid-div: div-based ARIA grid — out of scope; must not appear as extractable table -->
+  <div id="aria-grid-div" role="grid" aria-label="Fake Grid">
+    <div role="row">
+      <div role="columnheader">Col</div>
+      <div role="columnheader">Val</div>
+    </div>
+    <div role="row">
+      <div role="gridcell">A</div>
+      <div role="gridcell">1</div>
+    </div>
+  </div>
+</body>
+</html>

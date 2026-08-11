@@ -18,7 +18,8 @@ tests/
 │   ├── content.extractor.test.ts
 │   ├── table-fixtures-p0.test.ts  # P0 golden MD export pipeline
 │   ├── table-fixtures-p1.test.ts  # P1 semantic / selection quality
-│   └── table-fixtures-p2.test.ts  # P2 completeness / scale
+│   ├── table-fixtures-p2.test.ts  # P2 completeness / scale
+│   └── table-fixtures-p3.test.ts  # P3 locales / out-of-scope
 │
 ├── integration/              # Integration tests (Chrome API mocks)
 │   ├── setup.ts              # Integration setup (storage.sync + local)
@@ -38,6 +39,7 @@ tests/
     ├── p0-registry.ts        # P0 intentional specs
     ├── p1-registry.ts        # P1 intentional specs
     ├── p2-registry.ts        # P2 intentional specs
+    ├── p3-registry.ts        # P3 intentional specs
     ├── gallery/              # Curated HTML tables (stable ids)
     │   ├── 01-basic.html
     │   ├── 02-headers.html
@@ -46,7 +48,8 @@ tests/
     │   ├── 05-semantics.html
     │   ├── 06-layout-noise.html
     │   ├── 07-scale.html
-    │   └── 08-completeness.html
+    │   ├── 08-completeness.html
+    │   └── 09-locales.html
     └── expected/             # Golden Markdown per table id
         └── <table-id>.md
 ```
@@ -245,6 +248,37 @@ Sync `expected/*.md` from the P2 registry after intentional spec changes:
 
 ```bash
 node scripts/generate-p2-goldens.mjs
+```
+
+### P3 golden gallery (edge locales / out-of-scope)
+
+Curated corpus for **RTL**, **CJK**, **combining marks**, and **div/ARIA grid
+non-extraction**. Specs are hand-authored in `p3-registry.ts` and lock
+**Unicode-preserving export** for real `<table>` elements (ARIA grids stay out of scope).
+
+| Layer | Path |
+| ----- | ---- |
+| Taxonomy / checklist | `tests/TABLE_FIXTURES.md` |
+| **Intentional specs** | `tests/fixtures/p3-registry.ts` |
+| HTML gallery | `tests/fixtures/gallery/09-locales.html` |
+| Golden Markdown (export fixtures) | `tests/fixtures/expected/*.md` |
+| Automated tests | `tests/unit/table-fixtures-p3.test.ts` |
+
+Export fixtures (`rtl-text`, `cjk-text`, `combining-marks`) assert the same
+layers as P0. Behavioral fixture:
+
+- `aria-grid-div` — div `role="grid"` is not found by `extractTablesFromDocument`
+
+Run only the P3 suite:
+
+```bash
+npx vitest run tests/unit/table-fixtures-p3.test.ts
+```
+
+Sync `expected/*.md` from the P3 registry after intentional spec changes:
+
+```bash
+node scripts/generate-p3-goldens.mjs
 ```
 
 ### Sample Tables HTML
