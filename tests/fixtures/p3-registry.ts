@@ -1,6 +1,5 @@
 /**
  * P3 table fixture registry — edge locales / out-of-scope.
- * See tests/TABLE_FIXTURES.md for the full taxonomy.
  *
  * IMPORTANT — these expected values are the intentional specification:
  * they are written from the HTML fixtures and the desired export behavior,

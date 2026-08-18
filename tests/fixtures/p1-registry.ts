@@ -1,6 +1,5 @@
 /**
  * P1 table fixture registry — semantic / selection quality.
- * See tests/TABLE_FIXTURES.md for the full taxonomy.
  *
  * IMPORTANT — these expected values are the intentional specification:
  * they are written from the HTML fixtures and the desired export behavior,
