@@ -68,7 +68,7 @@ function extractedDomIds(): string[] {
   const extracted = extractTablesFromDocument();
   return extracted.map(t => {
     const el = document.querySelector(
-      `table[data-table-id="${t.id}"]`
+      `table[data-table2md-id="${t.id}"]`
     ) as HTMLTableElement | null;
     return el?.id ?? '';
   });

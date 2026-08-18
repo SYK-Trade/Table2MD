@@ -15,11 +15,14 @@ import {
   formatToMarkdown,
   sanitizeFilename,
   getMatchingPatternTables,
+  matchPatternPreferences,
   resolveSavedTableIds,
+  mergePreferenceSources,
   isLegacyNumericIds,
   formatToCSV,
   calculateDataSize,
   formatFileSize,
+  canPersistDomainSelection,
   type CopyFormat,
   type UrlSegment,
   type TableData,
@@ -137,7 +140,19 @@ describe('urlMatchesPattern', () => {
 
   it('should match single wildcard segments', () => {
     expect(urlMatchesPattern('https://example.com/path', 'https://example.com/*')).toBe(true);
+    expect(urlMatchesPattern('https://sub.example.com', 'https://*.com')).toBe(true);
+  });
+
+  it('should not match the apex when the host wildcard is *.domain', () => {
+    expect(urlMatchesPattern('https://example.com/path', 'https://*.example.com/path')).toBe(false);
+    expect(urlMatchesPattern('https://example.com/anything', 'https://*.example.com/*')).toBe(false);
+    // *.com still matches example.com (the label before .com is required, not optional)
     expect(urlMatchesPattern('https://example.com/anything', 'https://*.com')).toBe(true);
+  });
+
+  it('should match one or more subdomain labels against *.domain', () => {
+    expect(urlMatchesPattern('https://api.example.com/path', 'https://*.example.com/path')).toBe(true);
+    expect(urlMatchesPattern('https://a.b.example.com/path', 'https://*.example.com/path')).toBe(true);
   });
 
   it('should match multiple wildcards', () => {
@@ -173,6 +188,32 @@ describe('urlMatchesPattern', () => {
 
   it('should handle patterns with protocol wildcards', () => {
     expect(urlMatchesPattern('https://example.com', 'https://*')).toBe(true);
+    expect(urlMatchesPattern('https://example.com/users/42', '*://example.com/users/42')).toBe(true);
+  });
+
+  it('should match builder output for port, last-path, and query wildcards', () => {
+    const portUrl = 'https://localhost:8080/dashboard';
+    const portSegments = parseUrlIntoSegments(portUrl);
+    expect(portSegments[1].text).toBe('localhost:8080/');
+    const portPattern = buildPatternFromSegments(portSegments, new Set([2]));
+    expect(portPattern).toBe('https://localhost:8080/*');
+    expect(urlMatchesPattern(portUrl, portPattern)).toBe(true);
+
+    const queryUrl = 'https://example.com/path?id=123';
+    const querySegments = parseUrlIntoSegments(queryUrl);
+    const queryPattern = buildPatternFromSegments(querySegments, new Set([3]));
+    expect(queryPattern).toBe('https://example.com/path*');
+    expect(urlMatchesPattern(queryUrl, queryPattern)).toBe(true);
+
+    const midUrl = 'https://example.com/user/alice/settings';
+    const midSegments = parseUrlIntoSegments(midUrl);
+    const midPattern = buildPatternFromSegments(midSegments, new Set([3]));
+    expect(midPattern).toBe('https://example.com/user/*/settings');
+    expect(urlMatchesPattern(midUrl, midPattern)).toBe(true);
+  });
+
+  it('should match a host-only URL against a builder pattern with trailing slash', () => {
+    expect(urlMatchesPattern('https://example.com', 'https://example.com/')).toBe(true);
   });
 
   it('should handle empty pattern', () => {
@@ -209,7 +250,7 @@ describe('parseUrlIntoSegments', () => {
       { text: 'example.com/', type: 'host' },
       { text: 'path/', type: 'path' },
       { text: 'to/', type: 'path' },
-      { text: 'page/', type: 'path' }
+      { text: 'page', type: 'path' }
     ]);
   });
 
@@ -227,7 +268,7 @@ describe('parseUrlIntoSegments', () => {
     expect(segments).toEqual([
       { text: 'https://', type: 'protocol' },
       { text: 'example.com/', type: 'host' },
-      { text: 'path/', type: 'path' },
+      { text: 'path', type: 'path' },
       { text: '?foo=bar', type: 'query' }
     ]);
   });
@@ -236,8 +277,8 @@ describe('parseUrlIntoSegments', () => {
     const segments = parseUrlIntoSegments('https://localhost:8080/path');
     expect(segments).toEqual([
       { text: 'https://', type: 'protocol' },
-      { text: 'localhost/', type: 'host' },
-      { text: 'path/', type: 'path' }
+      { text: 'localhost:8080/', type: 'host' },
+      { text: 'path', type: 'path' }
     ]);
   });
 
@@ -248,7 +289,7 @@ describe('parseUrlIntoSegments', () => {
       { text: 'api.', type: 'host' },
       { text: 'v2.', type: 'host' },
       { text: 'example.com/', type: 'host' },
-      { text: 'path/', type: 'path' }
+      { text: 'path', type: 'path' }
     ]);
   });
 
@@ -265,9 +306,35 @@ describe('parseUrlIntoSegments', () => {
     expect(segments).toEqual([
       { text: 'https://', type: 'protocol' },
       { text: 'example.com/', type: 'host' },
-      { text: 'path/', type: 'path' },
+      { text: 'path', type: 'path' },
       { text: '#section', type: 'query' }
     ]);
+  });
+
+  it('should keep an IPv4 host as a single segment', () => {
+    const segments = parseUrlIntoSegments('http://192.168.1.1:3000/dashboard');
+    expect(segments).toEqual([
+      { text: 'http://', type: 'protocol' },
+      { text: '192.168.1.1:3000/', type: 'host' },
+      { text: 'dashboard', type: 'path' }
+    ]);
+    const pattern = buildPatternFromSegments(segments, new Set([2]));
+    expect(pattern).toBe('http://192.168.1.1:3000/*');
+    expect(urlMatchesPattern('http://192.168.1.1:3000/dashboard', pattern)).toBe(true);
+  });
+
+  it('should keep an IPv6 host as a single segment', () => {
+    const url = 'http://[::1]:3000/dashboard';
+    const segments = parseUrlIntoSegments(url);
+    expect(segments).toEqual([
+      { text: 'http://', type: 'protocol' },
+      { text: '[::1]:3000/', type: 'host' },
+      { text: 'dashboard', type: 'path' }
+    ]);
+    const pattern = buildPatternFromSegments(segments, new Set([2]));
+    expect(pattern).toBe('http://[::1]:3000/*');
+    expect(urlMatchesPattern(url, pattern)).toBe(true);
+    expect(urlMatchesPattern('http://[::1]:3000/other', pattern)).toBe(true);
   });
 });
 
@@ -312,7 +379,12 @@ describe('buildPatternFromSegments', () => {
 
   it('should preserve segment order', () => {
     const pattern = buildPatternFromSegments(sampleSegments, new Set([4, 0]));
-    expect(pattern).toBe('*/example.com/path/to/*');
+    expect(pattern).toBe('*://example.com/path/to/*');
+  });
+
+  it('should emit *:// for a protocol wildcard', () => {
+    const pattern = buildPatternFromSegments(sampleSegments, new Set([0]));
+    expect(pattern).toBe('*://example.com/path/to/page/');
   });
 });
 
@@ -356,6 +428,12 @@ describe('escapeMarkdownCell', () => {
   it('should escape pipe characters', () => {
     expect(escapeMarkdownCell('a|b')).toBe('a\\|b');
     expect(escapeMarkdownCell('|Pipe|')).toBe('\\|Pipe\\|');
+  });
+
+  it('should escape backslashes before pipes so GFM does not see a raw pipe', () => {
+    expect(escapeMarkdownCell('\\|')).toBe('\\\\\\|');
+    expect(escapeMarkdownCell('\\')).toBe('\\\\');
+    expect(escapeMarkdownCell('a\\b|c')).toBe('a\\\\b\\|c');
   });
 
   it('should replace newlines with spaces', () => {
@@ -610,6 +688,49 @@ describe('resolveSavedTableIds', () => {
     const resolved = resolveSavedTableIds([0, 99], current);
     expect(resolved).toEqual(new Set(['fp-a']));
   });
+
+  it('resolves mixed fingerprints and legacy indices (does not drop numbers)', () => {
+    const resolved = resolveSavedTableIds(['fp-b', 0, 2], current);
+    expect(resolved).toEqual(new Set(['fp-b', 'fp-a', 'fp-c']));
+    expect(resolved.has('0')).toBe(false);
+  });
+});
+
+describe('mergePreferenceSources', () => {
+  const current = [
+    { id: 'fp-a' },
+    { id: 'fp-b' },
+    { id: 'fp-c' },
+  ];
+
+  it('returns null when neither domain nor pattern prefs exist', () => {
+    expect(mergePreferenceSources(null, { matched: false, ids: [] }, current)).toBeNull();
+  });
+
+  it('unions domain fingerprints with legacy pattern indices', () => {
+    const merged = mergePreferenceSources(['fp-b'], { matched: true, ids: [0, 2] }, current);
+    expect(merged).toEqual(new Set(['fp-b', 'fp-a', 'fp-c']));
+  });
+
+  it('unions legacy domain indices with pattern fingerprints', () => {
+    const merged = mergePreferenceSources([1], { matched: true, ids: ['fp-c'] }, current);
+    expect(merged).toEqual(new Set(['fp-b', 'fp-c']));
+  });
+
+  it('treats empty domain prefs as select-none for that source', () => {
+    const merged = mergePreferenceSources([], { matched: true, ids: [0] }, current);
+    expect(merged).toEqual(new Set(['fp-a']));
+  });
+
+  it('treats a matching empty pattern as select-none', () => {
+    const merged = mergePreferenceSources(null, { matched: true, ids: [] }, current);
+    expect(merged).toEqual(new Set());
+  });
+
+  it('unions domain fingerprints with a matching empty pattern', () => {
+    const merged = mergePreferenceSources(['fp-b'], { matched: true, ids: [] }, current);
+    expect(merged).toEqual(new Set(['fp-b']));
+  });
 });
 
 describe('getMatchingPatternTables', () => {
@@ -653,7 +774,7 @@ describe('getMatchingPatternTables', () => {
       },
       {
         id: '2',
-        pattern: 'https://*.com/path',
+        pattern: '*://example.com/path',
         domain: 'example.com',
         createdAt: 2,
         tables: [1, 2, 3]
@@ -667,7 +788,7 @@ describe('getMatchingPatternTables', () => {
     const prefs: PatternPreference[] = [
       {
         id: '1',
-        pattern: 'https://*.com/*',
+        pattern: '*://example.com/*',
         domain: 'example.com',
         createdAt: 1,
         tables: [0, 1]
@@ -694,6 +815,27 @@ describe('getMatchingPatternTables', () => {
     }];
     const result = getMatchingPatternTables('https://example.com/path', prefs);
     expect(result).toEqual(new Set());
+  });
+});
+
+describe('matchPatternPreferences', () => {
+  it('reports no match when no pattern applies', () => {
+    const result = matchPatternPreferences('https://example.com/path', []);
+    expect(result.matched).toBe(false);
+    expect(result.tables).toEqual(new Set());
+  });
+
+  it('reports a match with empty tables as select-none, not no-pattern', () => {
+    const prefs: PatternPreference[] = [{
+      id: '1',
+      pattern: 'https://example.com/*',
+      domain: 'example.com',
+      createdAt: 1,
+      tables: []
+    }];
+    const result = matchPatternPreferences('https://example.com/path', prefs);
+    expect(result.matched).toBe(true);
+    expect(result.tables).toEqual(new Set());
   });
 });
 
@@ -775,6 +917,47 @@ describe('formatToCSV', () => {
     const result = formatToCSV(tables);
     expect(result[0]).toBe('Empty Table\n');
   });
+
+  it('should quote a heading that contains a comma', () => {
+    const tables: TableData[] = [{
+      id: '0',
+      heading: 'Sales, North America',
+      data: [['A'], ['1']]
+    }];
+    const result = formatToCSV(tables);
+    expect(result[0]).toBe('"Sales, North America"\nA\n1');
+  });
+
+  it('should quote cells that contain an isolated carriage return', () => {
+    const tables: TableData[] = [{
+      id: '0',
+      heading: 'Test',
+      data: [['Text'], ['a\rb']]
+    }];
+    const result = formatToCSV(tables);
+    expect(result[0]).toBe('Test\nText\n"a\rb"');
+  });
+
+  it('should emit synthetic column headers when first row is not a header', () => {
+    const tables: TableData[] = [{
+      id: '0',
+      heading: 'Test',
+      data: [['Alice', '30'], ['Bob', '25']],
+      firstRowIsHeader: false
+    }];
+    const result = formatToCSV(tables);
+    expect(result[0]).toBe('Test\nColumn 1,Column 2\nAlice,30\nBob,25');
+  });
+
+  it('should honor a global firstRowIsHeader false override', () => {
+    const tables: TableData[] = [{
+      id: '0',
+      heading: 'Test',
+      data: [['Alice', '30']]
+    }];
+    const result = formatToCSV(tables, { firstRowIsHeader: false });
+    expect(result[0]).toBe('Test\nColumn 1,Column 2\nAlice,30');
+  });
 });
 
 describe('calculateDataSize', () => {
@@ -845,5 +1028,16 @@ describe('formatFileSize', () => {
     expect(formatFileSize(1536)).toBe('1.5 KB');
     expect(formatFileSize(2560)).toBe('2.5 KB');
     expect(formatFileSize(5120)).toBe('5.0 KB');
+  });
+});
+
+describe('canPersistDomainSelection', () => {
+  it('should refuse domain save when the page has no tables', () => {
+    expect(canPersistDomainSelection(0)).toBe(false);
+  });
+
+  it('should allow domain save when the page has tables', () => {
+    expect(canPersistDomainSelection(1)).toBe(true);
+    expect(canPersistDomainSelection(5)).toBe(true);
   });
 });

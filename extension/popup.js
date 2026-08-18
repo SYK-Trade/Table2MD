@@ -86,7 +86,7 @@
         if (char === "*") {
           const isLast = i === value.length - 1;
           if (inHost && nextChar === ".") {
-            regex2 += "(?:[^/]*\\.)?";
+            regex2 += "(?:[^/]+\\.)";
             i += 1;
             continue;
           }
@@ -115,6 +115,7 @@
     }
     const normalizedRest = `${urlObj.host}${urlObj.pathname}${urlObj.search}${urlObj.hash}`;
     if (regex.test(urlRestRaw)) return true;
+    if (urlRestRaw !== normalizedRest && regex.test(normalizedRest)) return true;
     return false;
   }
   function parseUrlIntoSegments(url) {
@@ -135,21 +136,28 @@
     }
     const segments = [];
     segments.push({ text: urlObj.protocol + "//", type: "protocol" });
+    const portSuffix = urlObj.port ? `:${urlObj.port}` : "";
     const hostParts = urlObj.hostname.split(".").filter(Boolean);
-    if (hostParts.length <= 1) {
-      segments.push({ text: `${urlObj.hostname}/`, type: "host" });
-    } else if (hostParts.length === 2) {
-      segments.push({ text: `${urlObj.hostname}/`, type: "host" });
+    const isIPv6 = urlObj.hostname.includes(":");
+    const isIPv4 = /^(?:\d{1,3}\.){3}\d{1,3}$/.test(urlObj.hostname);
+    if (isIPv4 || isIPv6 || hostParts.length <= 2) {
+      segments.push({ text: `${urlObj.host}/`, type: "host" });
     } else {
       const mainDomain = hostParts.slice(-2).join(".");
       hostParts.slice(0, -2).forEach((part) => {
         segments.push({ text: `${part}.`, type: "host" });
       });
-      segments.push({ text: `${mainDomain}/`, type: "host" });
+      segments.push({ text: `${mainDomain}${portSuffix}/`, type: "host" });
     }
     const pathParts = urlObj.pathname.split("/").filter((p) => p);
-    pathParts.forEach((part) => {
-      segments.push({ text: part + "/", type: "path" });
+    const pathnameEndsWithSlash = urlObj.pathname.endsWith("/");
+    pathParts.forEach((part, i) => {
+      const isLastPath = i === pathParts.length - 1;
+      if (isLastPath && !pathnameEndsWithSlash) {
+        segments.push({ text: part, type: "path" });
+      } else {
+        segments.push({ text: part + "/", type: "path" });
+      }
     });
     if (urlObj.search) {
       segments.push({ text: urlObj.search, type: "query" });
@@ -169,7 +177,7 @@
       }
       const isLast = idx === segments.length - 1;
       if (seg.type === "protocol") {
-        return isLast ? "*" : "*/";
+        return "*://";
       }
       if (seg.text.endsWith("/") && !isLast) {
         return "*/";
@@ -181,7 +189,7 @@
     }).join("");
   }
   function escapeMarkdownCell(cell) {
-    return String(cell).replace(/[\r\n\u2028\u2029]+/g, " ").replace(/\s+/g, " ").trim().replace(/\|/g, "\\|");
+    return String(cell).replace(/[\r\n\u2028\u2029]+/g, " ").replace(/\s+/g, " ").trim().replace(/\\/g, "\\\\").replace(/\|/g, "\\|");
   }
   function padRow(row, colCount) {
     if (row.length >= colCount) return row.slice(0, colCount);
@@ -227,20 +235,32 @@
     });
     return markdown;
   }
-  function formatToCSV(tables) {
+  function escapeCsvField(value) {
+    const cellText = String(value).trim();
+    if (cellText.includes(",") || cellText.includes('"') || cellText.includes("\n") || cellText.includes("\r")) {
+      return `"${cellText.replace(/"/g, '""')}"`;
+    }
+    return cellText;
+  }
+  function formatToCSV(tables, options) {
     return tables.map((table) => {
-      const headingLine = table.heading;
-      const rows = table.data.map(
-        (row) => row.map((cell) => {
-          const cellText = String(cell).trim();
-          if (cellText.includes(",") || cellText.includes('"') || cellText.includes("\n")) {
-            return `"${cellText.replace(/"/g, '""')}"`;
-          }
-          return cellText;
-        }).join(",")
+      const headingLine = escapeCsvField(table.heading);
+      const useFirstRowAsHeader = options?.firstRowIsHeader ?? table.firstRowIsHeader ?? true;
+      const colCount = table.data.length > 0 ? Math.max(...table.data.map((row) => row.length), 0) : 0;
+      const bodyRows = table.data.map(
+        (row) => row.map((cell) => escapeCsvField(cell)).join(",")
       );
+      if (!useFirstRowAsHeader && colCount > 0) {
+        const synthetic = Array.from(
+          { length: colCount },
+          (_, i) => escapeCsvField(`Column ${i + 1}`)
+        ).join(",");
+        return `${headingLine}
+${synthetic}
+${bodyRows.join("\n")}`;
+      }
       return `${headingLine}
-${rows.join("\n")}`;
+${bodyRows.join("\n")}`;
     });
   }
   function calculateDataSize(data) {
@@ -265,6 +285,9 @@ ${rows.join("\n")}`;
     PREFS_PREFIX: "prefs_",
     PATTERN_PREFS: "patternPrefs"
   };
+  function canPersistDomainSelection(extractedTableCount) {
+    return extractedTableCount > 0;
+  }
   var CONFIG = {
     PING_TIMEOUT: 800,
     INJECTION_DELAY: 300,
@@ -272,37 +295,47 @@ ${rows.join("\n")}`;
     FLASH_TIMEOUT: 1e3,
     MAX_FILENAME_LENGTH: 200
   };
-  function isLegacyNumericIds(ids) {
-    return ids.length > 0 && ids.every((id) => typeof id === "number" && Number.isFinite(id));
-  }
   function resolveSavedTableIds(saved, currentTables) {
     const resolved = /* @__PURE__ */ new Set();
     if (!saved || saved.length === 0) return resolved;
     const currentIds = new Set(currentTables.map((t) => t.id));
-    if (isLegacyNumericIds(saved)) {
-      for (const index of saved) {
-        if (Number.isInteger(index) && index >= 0 && index < currentTables.length) {
-          resolved.add(currentTables[index].id);
-        }
-      }
-      return resolved;
-    }
     for (const id of saved) {
-      const key = String(id);
-      if (currentIds.has(key)) {
-        resolved.add(key);
+      if (typeof id === "number" && Number.isInteger(id)) {
+        if (id >= 0 && id < currentTables.length) {
+          resolved.add(currentTables[id].id);
+        }
+        continue;
+      }
+      if (typeof id === "string" && id.length > 0 && currentIds.has(id)) {
+        resolved.add(id);
       }
     }
     return resolved;
   }
-  function getMatchingPatternTables(url, patternPrefs) {
-    const matchedIds = /* @__PURE__ */ new Set();
+  function mergePreferenceSources(domainPrefs, patternSource, currentTables) {
+    const patternList = Array.from(patternSource.ids);
+    if (domainPrefs === null && !patternSource.matched) {
+      return null;
+    }
+    const merged = /* @__PURE__ */ new Set();
+    for (const id of resolveSavedTableIds(domainPrefs, currentTables)) {
+      merged.add(id);
+    }
+    for (const id of resolveSavedTableIds(patternList, currentTables)) {
+      merged.add(id);
+    }
+    return merged;
+  }
+  function matchPatternPreferences(url, patternPrefs) {
+    const tables = /* @__PURE__ */ new Set();
+    let matched = false;
     for (const pref of patternPrefs) {
       if (urlMatchesPattern(url, pref.pattern)) {
-        pref.tables.forEach((id) => matchedIds.add(id));
+        matched = true;
+        pref.tables.forEach((id) => tables.add(id));
       }
     }
-    return matchedIds;
+    return { matched, tables };
   }
 
   // src/popup/popup.ts
@@ -393,90 +426,88 @@ ${rows.join("\n")}`;
       dialog.addEventListener("click", onBackdrop);
     });
   }
+  function setSyncStorage(items) {
+    return new Promise((resolve, reject) => {
+      chrome.storage.sync.set(items, () => {
+        if (chrome.runtime.lastError) {
+          reject(new Error(chrome.runtime.lastError.message));
+          return;
+        }
+        resolve();
+      });
+    });
+  }
+  function getSyncStorage(keys) {
+    return new Promise((resolve, reject) => {
+      chrome.storage.sync.get(keys, (result) => {
+        if (chrome.runtime.lastError) {
+          reject(new Error(chrome.runtime.lastError.message));
+          return;
+        }
+        resolve(result ?? {});
+      });
+    });
+  }
+  function removeSyncStorage(keys) {
+    return new Promise((resolve, reject) => {
+      chrome.storage.sync.remove(keys, () => {
+        if (chrome.runtime.lastError) {
+          reject(new Error(chrome.runtime.lastError.message));
+          return;
+        }
+        resolve();
+      });
+    });
+  }
   async function savePreferences(domain, selectedIds) {
     if (!domain) return;
-    const prefs = {};
-    prefs[STORAGE_KEYS.PREFS(domain)] = Array.from(selectedIds);
-    return new Promise((resolve) => {
-      chrome.storage.sync.set(prefs, resolve);
-    });
+    await setSyncStorage({ [STORAGE_KEYS.PREFS(domain)]: Array.from(selectedIds) });
   }
   async function loadPreferences(domain) {
     if (!domain) return null;
     const key = STORAGE_KEYS.PREFS(domain);
-    return new Promise((resolve) => {
-      chrome.storage.sync.get(key, (result) => {
-        if (Object.prototype.hasOwnProperty.call(result, key)) {
-          const savedIds = result[key] || [];
-          resolve(savedIds);
-        } else {
-          resolve(null);
-        }
-      });
-    });
+    const result = await getSyncStorage(key);
+    if (Object.prototype.hasOwnProperty.call(result, key)) {
+      return result[key] || [];
+    }
+    return null;
   }
   async function clearPreferences(domain) {
     if (!domain) return;
-    const key = STORAGE_KEYS.PREFS(domain);
-    return new Promise((resolve) => {
-      chrome.storage.sync.remove(key, resolve);
-    });
+    await removeSyncStorage(STORAGE_KEYS.PREFS(domain));
   }
   async function getAllPreferences() {
-    return new Promise((resolve) => {
-      chrome.storage.sync.get(null, (result) => {
-        const prefs = {};
-        Object.keys(result).forEach((key) => {
-          if (key.startsWith(STORAGE_KEYS.PREFS_PREFIX)) {
-            const domain = key.replace(STORAGE_KEYS.PREFS_PREFIX, "");
-            prefs[domain] = result[key];
-          }
-        });
-        resolve(prefs);
-      });
+    const result = await getSyncStorage(null);
+    const prefs = {};
+    Object.keys(result).forEach((key) => {
+      if (key.startsWith(STORAGE_KEYS.PREFS_PREFIX)) {
+        const domain = key.replace(STORAGE_KEYS.PREFS_PREFIX, "");
+        prefs[domain] = result[key];
+      }
     });
+    return prefs;
   }
   async function clearAllPreferences() {
-    await Promise.all([
-      new Promise((resolve) => {
-        chrome.storage.sync.get(null, (result) => {
-          const keysToRemove = Object.keys(result).filter((key) => key.startsWith(STORAGE_KEYS.PREFS_PREFIX));
-          if (keysToRemove.length > 0) {
-            chrome.storage.sync.remove(keysToRemove, () => resolve());
-          } else {
-            resolve();
-          }
-        });
-      }),
-      clearAllPatternPreferences()
-    ]);
+    const result = await getSyncStorage(null);
+    const keysToRemove = Object.keys(result).filter((key) => key.startsWith(STORAGE_KEYS.PREFS_PREFIX));
+    if (keysToRemove.length > 0) {
+      await removeSyncStorage(keysToRemove);
+    }
+    await clearAllPatternPreferences();
   }
   async function savePrefsEnabled(domain, enabled) {
     if (!domain) return;
-    const key = STORAGE_KEYS.PREFS_ENABLED(domain);
-    return new Promise((resolve) => {
-      chrome.storage.sync.set({ [key]: enabled }, resolve);
-    });
+    await setSyncStorage({ [STORAGE_KEYS.PREFS_ENABLED(domain)]: enabled });
   }
   async function loadPrefsEnabled(domain) {
     if (!domain) return false;
     const key = STORAGE_KEYS.PREFS_ENABLED(domain);
-    return new Promise((resolve) => {
-      chrome.storage.sync.get(key, (result) => {
-        if (result[key] === void 0) {
-          resolve(false);
-        } else {
-          resolve(result[key]);
-        }
-      });
-    });
+    const result = await getSyncStorage(key);
+    return result[key] === void 0 ? false : result[key];
   }
   async function loadAllPatternPreferences() {
-    return new Promise((resolve) => {
-      chrome.storage.sync.get(STORAGE_KEYS.PATTERN_PREFS, (result) => {
-        resolve(result[STORAGE_KEYS.PATTERN_PREFS] || []);
-      });
-    });
+    const result = await getSyncStorage(STORAGE_KEYS.PATTERN_PREFS);
+    return result[STORAGE_KEYS.PATTERN_PREFS] || [];
   }
   async function savePatternPreferences(pattern, domain, tableIds) {
     const allPrefs = await loadAllPatternPreferences();
@@ -493,15 +524,15 @@ ${rows.join("\n")}`;
     } else {
       allPrefs.push(prefData);
     }
-    await chrome.storage.sync.set({ [STORAGE_KEYS.PATTERN_PREFS]: allPrefs });
+    await setSyncStorage({ [STORAGE_KEYS.PATTERN_PREFS]: allPrefs });
   }
   async function deletePatternPreferences(pattern) {
     const allPrefs = await loadAllPatternPreferences();
     const filtered = allPrefs.filter((p) => p.pattern !== pattern);
-    await chrome.storage.sync.set({ [STORAGE_KEYS.PATTERN_PREFS]: filtered });
+    await setSyncStorage({ [STORAGE_KEYS.PATTERN_PREFS]: filtered });
   }
   async function clearAllPatternPreferences() {
-    await chrome.storage.sync.set({ [STORAGE_KEYS.PATTERN_PREFS]: [] });
+    await setSyncStorage({ [STORAGE_KEYS.PATTERN_PREFS]: [] });
   }
   var currentUrlSegments = [];
   var wildcardSegments = /* @__PURE__ */ new Set();
@@ -557,8 +588,13 @@ ${rows.join("\n")}`;
       showNotification("Please select at least one segment to wildcard.", "warning");
       return;
     }
-    await savePatternPreferences(pattern, currentDomain, selectedTables);
-    showNotification(`Pattern saved: ${pattern}`, "success");
+    try {
+      await savePatternPreferences(pattern, currentDomain, selectedTables);
+      showNotification(`Pattern saved: ${pattern}`, "success");
+    } catch (error) {
+      const message = error.message || "Could not save pattern.";
+      showNotification(`Could not save pattern: ${message}`, "error");
+    }
   }
   function showPreferencesPanel() {
     const panel = getElementById("preferencesPanel");
@@ -572,10 +608,18 @@ ${rows.join("\n")}`;
   async function loadPreferencesList() {
     const domainList = getElementById("domainPrefsList");
     const patternList = getElementById("patternPrefsList");
-    const [domainPrefs, patternPrefs] = await Promise.all([
-      getAllPreferences(),
-      loadAllPatternPreferences()
-    ]);
+    let domainPrefs;
+    let patternPrefs;
+    try {
+      [domainPrefs, patternPrefs] = await Promise.all([
+        getAllPreferences(),
+        loadAllPatternPreferences()
+      ]);
+    } catch (error) {
+      const message = error.message || "Could not load preferences.";
+      showNotification(`Could not load preferences: ${message}`, "error");
+      return;
+    }
     const domains = Object.keys(domainPrefs);
     if (domains.length === 0) {
       domainList.textContent = "";
@@ -643,12 +687,17 @@ ${rows.join("\n")}`;
       btn.addEventListener("click", async (e) => {
         const target = e.currentTarget;
         const type = target.dataset.type;
-        if (type === "domain") {
-          await clearPreferences(target.dataset.domain);
-        } else {
-          await deletePatternPreferences(target.dataset.pattern);
+        try {
+          if (type === "domain") {
+            await clearPreferences(target.dataset.domain);
+          } else {
+            await deletePatternPreferences(target.dataset.pattern);
+          }
+          await loadPreferencesList();
+        } catch (error) {
+          const message = error.message || "Could not clear preference.";
+          showNotification(`Could not clear preference: ${message}`, "error");
         }
-        loadPreferencesList();
       });
     });
   }
@@ -711,7 +760,7 @@ ${rows.join("\n")}`;
       mimeType = "text/markdown";
       extension = "md";
     } else {
-      const csvTables = formatToCSV(selectedTablesData);
+      const csvTables = formatToCSV(selectedTablesData, getMarkdownFormatOptions());
       content = csvTables.join("\n\n");
       mimeType = "text/csv";
       extension = "csv";
@@ -741,7 +790,7 @@ ${rows.join("\n")}`;
         content = formatToMarkdown(selectedTablesData, getMarkdownFormatOptions());
         dataSize = calculateDataSize(content);
       } else {
-        const csvTables = formatToCSV(selectedTablesData);
+        const csvTables = formatToCSV(selectedTablesData, getMarkdownFormatOptions());
         content = csvTables.join("\n\n");
         dataSize = calculateDataSize(content);
       }
@@ -852,7 +901,7 @@ ${rows.join("\n")}`;
       if (msg.includes("Receiving end does not exist") || msg.includes("Could not establish connection") || msg.includes("sendMessage timeout")) {
         const retryReady = await ensureContentScript(tab.id);
         if (!retryReady) throw err;
-        response = await sendMessageToTab(tab.id, { action: "extractTables" }).catch(() => ({ tables: [] }));
+        response = await sendMessageToTab(tab.id, { action: "extractTables" });
       } else {
         throw err;
       }
@@ -866,15 +915,12 @@ ${rows.join("\n")}`;
       loadPrefsEnabled(domain),
       loadAllPatternPreferences()
     ]);
-    const patternTables = getMatchingPatternTables(currentTabUrl, patternPrefs);
-    if (domainPrefs === null && patternTables.size === 0) {
-      return { savedPreferences: null, prefsEnabled };
-    }
-    const mergedRaw = [
-      ...domainPrefs || [],
-      ...Array.from(patternTables)
-    ];
-    const mergedPreferences = resolveSavedTableIds(mergedRaw, currentTables);
+    const patternMatch = matchPatternPreferences(currentTabUrl, patternPrefs);
+    const mergedPreferences = mergePreferenceSources(
+      domainPrefs,
+      { matched: patternMatch.matched, ids: patternMatch.tables },
+      currentTables
+    );
     return { savedPreferences: mergedPreferences, prefsEnabled };
   }
   function createTablePreviewElement(table, tabId, savedPreferences) {
@@ -943,13 +989,21 @@ ${rows.join("\n")}`;
   function setupSaveDomainButton() {
     const btn = getElementByIdTyped("saveDomainBtn");
     btn.addEventListener("click", async () => {
-      if (currentDomain) {
+      if (!currentDomain) return;
+      if (!canPersistDomainSelection(extractedTables.length)) {
+        showNotification("No tables on this page to save for this domain.", "warning");
+        return;
+      }
+      try {
         await savePrefsEnabled(currentDomain, true);
         await savePreferences(currentDomain, selectedTables);
         btn.textContent = "Saved!";
         setTimeout(() => {
           btn.textContent = "Save domain";
         }, 1500);
+      } catch (error) {
+        const message = error.message || "Could not save preferences.";
+        showNotification(`Could not save preferences: ${message}`, "error");
       }
     });
   }
@@ -983,6 +1037,10 @@ ${rows.join("\n")}`;
     copyBtn.disabled = true;
     selectedTables.clear();
     tableList.classList.remove("visible");
+    savePreferenceSection.hidden = true;
+    savePreferenceSection.classList.remove("visible");
+    const saveDomainBtn = getElementByIdTyped("saveDomainBtn");
+    saveDomainBtn.disabled = true;
     const refreshBtnEl = document.getElementById("refreshTablesBtn");
     if (refreshBtnEl) refreshBtnEl.disabled = true;
     try {
@@ -993,9 +1051,19 @@ ${rows.join("\n")}`;
         statusDiv.textContent = "No tables found on this page.";
         statusDiv.className = "status warning";
         tableList.classList.add("visible");
+        savePreferenceSection.hidden = true;
+        saveDomainBtn.disabled = true;
         return;
       }
-      const { savedPreferences } = await loadSavedPreferences(currentDomain, tables);
+      savePreferenceSection.hidden = false;
+      saveDomainBtn.disabled = false;
+      let savedPreferences = null;
+      try {
+        ({ savedPreferences } = await loadSavedPreferences(currentDomain, tables));
+      } catch (error) {
+        const message = error.message || "Could not load preferences.";
+        showNotification(`Could not load preferences: ${message}`, "warning");
+      }
       statusDiv.textContent = "";
       statusDiv.className = "status";
       downloadBtn.disabled = false;
@@ -1035,7 +1103,9 @@ ${rows.join("\n")}`;
         saveBtn.addEventListener("click", savePatternBtnHandler);
       }
     } catch (error) {
-      statusDiv.textContent = "Error: Please refresh the page and try again.";
+      const msg = error.message || "";
+      const isExtractTransport = msg.includes("Receiving end does not exist") || msg.includes("Could not establish connection") || msg.includes("sendMessage timeout");
+      statusDiv.textContent = isExtractTransport ? "Could not extract tables (timeout or connection). Refresh the page and try again." : "Error: Please refresh the page and try again.";
       statusDiv.className = "status error";
       console.error("Extraction error:", error);
       if (refreshBtnEl) refreshBtnEl.disabled = false;
@@ -1171,9 +1241,14 @@ ${rows.join("\n")}`;
     getElementById("clearAllPrefsBtn").addEventListener("click", async () => {
       const confirmed = await showConfirmDialog("Clear all saved preferences?");
       if (confirmed) {
-        await clearAllPreferences();
-        loadPreferencesList();
-        showNotification("All preferences cleared", "success");
+        try {
+          await clearAllPreferences();
+          await loadPreferencesList();
+          showNotification("All preferences cleared", "success");
+        } catch (error) {
+          const message = error.message || "Could not clear preferences.";
+          showNotification(`Could not clear preferences: ${message}`, "error");
+        }
       }
     });
     getElementById("domainPrefsTab").addEventListener("click", () => {

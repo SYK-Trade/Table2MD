@@ -192,16 +192,19 @@ describe('Property-Based Tests - URL Pattern Matching', () => {
     });
 
     it('should handle wildcards at start and end', () => {
-      const url = 'https://example.com/path/to/page';
+      const url = 'https://api.example.com/path/to/page';
 
       // Wildcard at start (subdomain)
       expect(urlMatchesPattern(url, 'https://*.example.com/path/to/page')).toBe(true);
 
       // Wildcard at end (of path)
-      expect(urlMatchesPattern(url, 'https://example.com/path/to/*')).toBe(true);
+      expect(urlMatchesPattern(url, 'https://api.example.com/path/to/*')).toBe(true);
 
       // Wildcards at both start and end of host
       expect(urlMatchesPattern(url, 'https://*.example.com/*')).toBe(true);
+
+      // Apex must not match *.example.com
+      expect(urlMatchesPattern('https://example.com/path/to/page', 'https://*.example.com/path/to/page')).toBe(false);
     });
   });
 

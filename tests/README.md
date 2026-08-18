@@ -89,6 +89,8 @@ npm run test:integration
 | CI (GitHub Actions) | Not configured |
 
 Production storage uses `chrome.storage.sync`. Test setup mocks both `storage.local` and `storage.sync`.
+Domain vs URL-pattern ids are resolved separately then unioned (`mergePreferenceSources`);
+mixed fingerprint + legacy index arrays are covered in `popup.utils.test.ts`.
 
 ## Test Coverage Goals
 
@@ -203,6 +205,8 @@ and **layout noise filtering**. Specs are hand-authored in `p1-registry.ts`.
 | Automated tests | `tests/unit/table-fixtures-p1.test.ts` |
 
 Each export fixture asserts the same layers as P0, plus `detectFirstRowIsHeader`.
+Empty leading `<tr>` / empty-only `<thead>` are covered in `content.extractor.test.ts`
+(they must not promote the first data row to a GFM header).
 Exclude fixtures (`role-presentation`, `tiny-1x1`) assert absence from
 `extractTablesFromDocument`. Nested fixtures also assert document-level multi-table extract.
 

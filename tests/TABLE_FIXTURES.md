@@ -226,6 +226,7 @@ Roughly **25–40 tables**, not hundreds. After the initial matrix, add a fixtur
 | -- | ------- | ------------ |
 | `no-thead-all-td` | No `<thead>`, all `<td>` | Header detection wrong |
 | `first-row-not-header` | First row is data | Optional / auto header mode |
+| *(unit)* empty first `<tr>` / empty-only thead | Leading empty row | Must not treat the next data row as a GFM header (`detectFirstRowIsHeader`) |
 | `th-in-first-column` | Row headers only (`th` in first col) | Ambiguous header model |
 | `caption` | `<caption>` present | Heading resolution |
 | `aria-label-table` | `aria-label` on `<table>` | Heading without nearby `h*` |

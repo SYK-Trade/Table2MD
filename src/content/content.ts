@@ -26,6 +26,11 @@ interface WindowWithTable2MD extends Window {
   '__table2md_6f8a9b2c__tableMap': Map<string, HTMLTableElement>;
   '__table2md_6f8a9b2c__debouncedFlash': ((tableId: string) => void) & { clear: () => void };
   '__table2md_6f8a9b2c__debouncedUnflash': ((tableId: string) => void) & { clear: () => void };
+  '__table2md_6f8a9b2c__onMessage': (
+    request: { action?: string; tableId?: string },
+    sender: unknown,
+    sendResponse: (response?: unknown) => void
+  ) => boolean;
 }
 
 declare const window: WindowWithTable2MD;
@@ -119,8 +124,14 @@ injectFlashStyles();
 
 /**
  * Message handler for content script communication.
+ * Re-injection (ping timeout) must replace the previous listener so extract
+ * / flash do not run twice.
  */
-chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
+function handleContentMessage(
+  request: { action?: string; tableId?: string },
+  _sender: unknown,
+  sendResponse: (response?: unknown) => void
+): boolean {
   if (request.action === 'ping') {
     sendResponse({ status: 'ok' });
     return true;
@@ -149,7 +160,16 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
 
   // Keep the message channel open in case of async responses
   return true;
-});
+}
+
+const previousListener = window[NS + 'onMessage'] as
+  | typeof handleContentMessage
+  | undefined;
+if (previousListener) {
+  chrome.runtime.onMessage.removeListener(previousListener);
+}
+window[NS + 'onMessage'] = handleContentMessage;
+chrome.runtime.onMessage.addListener(handleContentMessage);
 
 // Export to make this file a module (required for declare global)
 export {};

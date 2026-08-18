@@ -347,7 +347,7 @@ describe('Preferences Management Integration Tests', () => {
         },
         {
           id: 'pattern_2',
-          pattern: 'https://*.com/path',
+          pattern: '*://example.com/path',
           domain: 'example.com',
           createdAt: 2,
           tables: [1, 2, 3]

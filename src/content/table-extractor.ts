@@ -11,6 +11,13 @@ export const CONFIG = {
 } as const;
 
 /**
+ * HTML colspan IDL limit (and a sane cap for rowspan). Browsers clamp
+ * cell.colSpan / cell.rowSpan; extract must too or a huge span hangs the
+ * content-script message and invents phantom rows/columns.
+ */
+export const MAX_CELL_SPAN = 1000;
+
+/**
  * Builds a cache of all heading elements in the document.
  * This is called once and cached for performance.
  * @returns Array of all h1-h6 elements
@@ -33,8 +40,9 @@ export function findClosestHeading(table: HTMLTableElement, headings: Element[])
   for (let i = headings.length - 1; i >= 0; i--) {
     const heading = headings[i];
 
-    // Skip if heading is inside the table
-    if (table.contains(heading)) {
+    // Skip headings that live inside any table (current or previous).
+    // A heading in table N must not title table N+1.
+    if (heading.closest('table')) {
       continue;
     }
 
@@ -57,17 +65,17 @@ export function findClosestHeading(table: HTMLTableElement, headings: Element[])
 }
 
 /**
- * Normalizes cell/heading text: zero-width chars, all newlines, and runs of
- * whitespace become single spaces. Keeps Markdown rows single-line.
+ * Normalizes cell/heading text: NBSP and newlines become spaces; zero-width
+ * format chars (ZWSP, WJ, BOM) are stripped. ZWJ / ZWNJ stay intact so
+ * family emoji and Indic/Arabic conjuncts are not split into words.
  * @param text - The text to normalize
  * @returns Normalized and trimmed text
  */
 function normalizeText(text: string | null | undefined): string {
   if (!text) return '';
   return text
-    // Zero-width / special spaces
-    .replace(/[\u00A0\u200B\u200C\u200D\u2060\uFEFF]/g, ' ')
-    // Newlines and Unicode line/paragraph separators (from <br>, multi-line th, etc.)
+    .replace(/\u00A0/g, ' ')
+    .replace(/[\u200B\u2060\uFEFF]/g, '')
     .replace(/[\r\n\u2028\u2029]+/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
@@ -75,47 +83,149 @@ function normalizeText(text: string | null | undefined): string {
 
 /**
  * Parses a positive integer span attribute; invalid or missing values become 1.
+ * Clamped to MAX_CELL_SPAN (HTML / browser colspan limit).
  */
-function parseSpan(value: string | null): number {
+function parseSpan(value: string | null, max = MAX_CELL_SPAN): number {
   if (!value) return 1;
   const n = parseInt(value, 10);
-  return Number.isFinite(n) && n > 0 ? n : 1;
+  if (!Number.isFinite(n) || n < 1) return 1;
+  return Math.min(n, max);
+}
+
+/** Tags whose text is never part of a cell's visible export. */
+const IGNORED_CELL_TAGS = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE']);
+
+/** Block-ish tags that act like a visual line break (same as `<br>`). */
+const BLOCK_CELL_TAGS = new Set([
+  'ADDRESS', 'ARTICLE', 'ASIDE', 'BLOCKQUOTE', 'BR', 'DD', 'DIV', 'DL', 'DT',
+  'FIGCAPTION', 'FIGURE', 'FOOTER', 'FORM', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6',
+  'HEADER', 'HR', 'LI', 'MAIN', 'NAV', 'OL', 'P', 'PRE', 'SECTION', 'TR', 'UL'
+]);
+
+/**
+ * True when an element should not contribute text (hidden / decorative).
+ * Checks attributes and inline/computed style. Detached nodes still honor
+ * `hidden`, `aria-hidden`, and inline `display`/`visibility`.
+ */
+function isHiddenElement(el: Element): boolean {
+  if (el.getAttribute('aria-hidden') === 'true') return true;
+  if (el instanceof HTMLElement) {
+    if (el.hidden) return true;
+    if (el instanceof HTMLInputElement && el.type === 'hidden') return true;
+    const inline = el.style;
+    if (inline.display === 'none' || inline.visibility === 'hidden') return true;
+    const view = el.ownerDocument?.defaultView;
+    if (view && el.isConnected) {
+      try {
+        const computed = view.getComputedStyle(el);
+        if (computed.display === 'none' || computed.visibility === 'hidden') {
+          return true;
+        }
+      } catch {
+        // getComputedStyle can throw on some detached / foreign documents
+      }
+    }
+  }
+  return false;
 }
 
 /**
- * Reads visible cell text. Converts <br> to spaces so stacked labels like
- * "CMP<br>Rs." become "CMP Rs." (textContent alone often yields "CMPRs.").
- * Nested tables are stripped so parent cells do not smash child table text
- * (nested tables are extracted as separate document entries).
+ * Collects visible text from a live cell subtree. Nested tables are skipped
+ * (they are extracted as separate document entries). Script/style/hidden
+ * nodes are ignored; images use alt/title; form controls use `.value`.
+ */
+function collectVisibleCellText(node: Node): string {
+  if (node.nodeType === Node.TEXT_NODE) {
+    return node.textContent ?? '';
+  }
+  if (node.nodeType !== Node.ELEMENT_NODE) {
+    return '';
+  }
+
+  const el = node as Element;
+  const tag = el.tagName;
+
+  if (tag === 'TABLE' || IGNORED_CELL_TAGS.has(tag)) {
+    return '';
+  }
+  if (isHiddenElement(el)) {
+    return '';
+  }
+  if (tag === 'BR' || tag === 'HR') {
+    return ' ';
+  }
+  if (tag === 'IMG') {
+    const img = el as HTMLImageElement;
+    return img.alt || img.title || '';
+  }
+  if (tag === 'INPUT') {
+    const input = el as HTMLInputElement;
+    if (input.type === 'checkbox' || input.type === 'radio') {
+      return input.checked ? (input.value ?? '') : '';
+    }
+    return input.value ?? '';
+  }
+  if (tag === 'TEXTAREA' || tag === 'SELECT') {
+    return (el as HTMLTextAreaElement | HTMLSelectElement).value ?? '';
+  }
+
+  let text = '';
+  for (const child of Array.from(el.childNodes)) {
+    text += collectVisibleCellText(child);
+  }
+
+  if (BLOCK_CELL_TAGS.has(tag)) {
+    return ` ${text} `;
+  }
+  return text;
+}
+
+/**
+ * Reads visible cell text. Block elements and `<br>` become spaces so stacked
+ * labels like "CMP" / "Rs." export as "CMP Rs." Script/style/hidden text is
+ * ignored; images use alt/title; form controls use their value. Nested tables
+ * are skipped so parent cells do not smash child table text.
  */
 function getCellText(cell: HTMLElement): string {
-  const clone = cell.cloneNode(true) as HTMLElement;
-  clone.querySelectorAll('table').forEach(nested => nested.remove());
-  clone.querySelectorAll('br').forEach(br => {
-    br.replaceWith(document.createTextNode(' '));
-  });
-  return normalizeText(clone.textContent);
+  return normalizeText(collectVisibleCellText(cell));
+}
+
+/**
+ * True when a row has at least one cell with visible text.
+ */
+function rowHasVisibleText(row: HTMLTableRowElement): boolean {
+  return Array.from(row.cells).some(cell => getCellText(cell).length > 0);
 }
 
 /**
  * How many leading rows form the header block (for multi-row thead merge).
  * Prefer explicit <thead>; otherwise count leading all-<th> rows.
+ * Empty rows are ignored so a blank <thead> row does not pull body rows
+ * into the merge. A table that is entirely all-<th> is treated as a single
+ * header row so a one-column th-list is not collapsed to 1×1.
  */
 export function countHeaderRows(table: HTMLTableElement): number {
+  const rows = Array.from(table.rows);
   const thead = table.tHead;
+  let count = 0;
   if (thead && thead.rows.length > 0) {
-    return thead.rows.length;
+    count = Array.from(thead.rows).filter(rowHasVisibleText).length;
+  } else {
+    for (const row of rows) {
+      const cells = Array.from(row.cells);
+      if (cells.length === 0) continue;
+      if (cells.every(cell => cell.tagName === 'TH')) {
+        if (rowHasVisibleText(row)) count += 1;
+      } else {
+        break;
+      }
+    }
   }
 
-  let count = 0;
-  for (const row of Array.from(table.rows)) {
-    const cells = Array.from(row.cells);
-    if (cells.length === 0) break;
-    if (cells.every(cell => cell.tagName === 'TH')) {
-      count += 1;
-    } else {
-      break;
-    }
+  // Entirely all-<th> (with or without <thead>) is a list, not a stacked header.
+  const nonEmpty = rows.filter(rowHasVisibleText).length;
+  if (count > 1 && count === nonEmpty) {
+    return 1;
   }
   return count;
 }
@@ -182,7 +292,12 @@ export function extractTableData(table: HTMLTableElement): string[][] {
       }
 
       const colspan = parseSpan(cell.getAttribute('colspan'));
-      const rowspan = parseSpan(cell.getAttribute('rowspan'));
+      // Browsers do not invent rows for excess rowspan; clamp to remaining
+      // <tr>s so a 2-row table with rowspan="10" stays 2 rows.
+      const rowspan = parseSpan(
+        cell.getAttribute('rowspan'),
+        Math.min(MAX_CELL_SPAN, tableRows.length - rowIndex)
+      );
       const text = getCellText(cell);
 
       for (let r = 0; r < rowspan; r++) {
@@ -230,22 +345,35 @@ export function extractTableData(table: HTMLTableElement): string[][] {
 }
 
 /**
+ * First row that actually has cells. Empty `<tr></tr>` is skipped so it
+ * cannot steal header detection from the first data row.
+ */
+function firstRowWithCells(
+  rows: HTMLCollectionOf<HTMLTableRowElement>
+): HTMLTableRowElement | null {
+  for (let i = 0; i < rows.length; i++) {
+    if (rows[i].cells.length > 0) return rows[i];
+  }
+  return null;
+}
+
+/**
  * Whether the first data row should be treated as a Markdown header row.
- * True if the table has a non-empty thead, or every cell in the first row is th.
+ * True if the table has a thead row with cells, or every cell in the first
+ * non-empty row is th. Empty leading `<tr>` / empty-only thead are ignored
+ * so Alice/30 stay body rows instead of becoming GFM column names.
  * Mixed th/td first rows (row-header key/value tables) are not column headers.
  */
 export function detectFirstRowIsHeader(table: HTMLTableElement): boolean {
   const thead = table.tHead;
-  if (thead && thead.rows.length > 0) {
+  if (thead && firstRowWithCells(thead.rows)) {
     return true;
   }
 
-  const firstRow = table.rows[0];
-  if (!firstRow) return true;
+  const firstRow = firstRowWithCells(table.rows);
+  if (!firstRow) return false;
 
   const cells = Array.from(firstRow.cells);
-  if (cells.length === 0) return true;
-
   return cells.every(cell => cell.tagName === 'TH');
 }
 
@@ -526,6 +654,15 @@ export function extractTablesFromDocument(root: Document = document): ExtractedT
   const tables: ExtractedTable[] = [];
   const collected = collectTablesFromDocument(root);
 
+  const seenDocs = new Set<Document>();
+  for (const { table } of collected) {
+    const owner = table.ownerDocument;
+    if (owner && !seenDocs.has(owner)) {
+      seenDocs.add(owner);
+      injectFlashStyles(owner);
+    }
+  }
+
   // Per-document heading caches (main + each iframe)
   const headingCacheByDoc = new WeakMap<Document, Element[]>();
   const getHeadings = (doc: Document): Element[] => {
@@ -543,8 +680,13 @@ export function extractTablesFromDocument(root: Document = document): ExtractedT
     const tableData = extractTableData(table);
 
     if (!shouldIncludeTable(table, tableData)) {
+      const previousFingerprint = table.dataset.table2mdId;
       delete table.dataset.table2mdId;
-      delete table.dataset.tableId;
+      // Only remove data-table-id when it is our leftover alias, never a
+      // page-owned id (sites use data-table-id for their own selectors).
+      if (previousFingerprint && table.dataset.tableId === previousFingerprint) {
+        delete table.dataset.tableId;
+      }
       continue;
     }
 
@@ -567,8 +709,6 @@ export function extractTablesFromDocument(root: Document = document): ExtractedT
     usedFingerprints.add(fingerprint);
 
     table.dataset.table2mdId = fingerprint;
-    // Legacy alias so older selectors still resolve
-    table.dataset.tableId = fingerprint;
 
     tables.push({
       id: fingerprint,
@@ -583,12 +723,13 @@ export function extractTablesFromDocument(root: Document = document): ExtractedT
 
 /**
  * Creates the flash animation styles and injects them into the document.
- * This is safe to call multiple times - it checks for existing styles.
+ * Safe to call multiple times — checks for an existing style element.
+ * Pass an iframe document so same-origin iframe tables can highlight.
  */
-export function injectFlashStyles(): void {
-  if (document.getElementById('table2md-flash-styles')) return;
+export function injectFlashStyles(doc: Document = document): void {
+  if (doc.getElementById('table2md-flash-styles')) return;
 
-  const style = document.createElement('style');
+  const style = doc.createElement('style');
   style.id = 'table2md-flash-styles';
   style.textContent = `
     @keyframes table2md-flash-animation {
@@ -609,7 +750,7 @@ export function injectFlashStyles(): void {
       animation: table2md-flash-animation 1s ease-in-out;
     }
   `;
-  document.head.appendChild(style);
+  (doc.head ?? doc.documentElement).appendChild(style);
 }
 
 /**
@@ -617,6 +758,7 @@ export function injectFlashStyles(): void {
  * @param table - The table element to flash
  */
 export function flashTable(table: HTMLTableElement): void {
+  injectFlashStyles(table.ownerDocument);
   table.classList.remove('table2md-flash');
   // Trigger reflow to restart animation
   void table.offsetWidth;

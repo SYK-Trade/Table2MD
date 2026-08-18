@@ -8,16 +8,16 @@ import {
   STORAGE_KEYS,
   extractDomain,
   isValidTabUrl,
-  urlMatchesPattern,
   parseUrlIntoSegments,
   buildPatternFromSegments,
   formatToMarkdown,
   sanitizeFilename,
-  getMatchingPatternTables,
-  resolveSavedTableIds,
+  matchPatternPreferences,
+  mergePreferenceSources,
   formatToCSV,
   calculateDataSize,
   formatFileSize,
+  canPersistDomainSelection,
   type UrlSegment,
   type PatternPreference,
   type TableData
@@ -168,19 +168,60 @@ function showConfirmDialog(message: string): Promise<boolean> {
 }
 
 /**
+ * chrome.storage.sync.set that rejects when lastError is set (quota, etc.).
+ */
+function setSyncStorage(items: Record<string, unknown>): Promise<void> {
+  return new Promise((resolve, reject) => {
+    chrome.storage.sync.set(items, () => {
+      if (chrome.runtime.lastError) {
+        reject(new Error(chrome.runtime.lastError.message));
+        return;
+      }
+      resolve();
+    });
+  });
+}
+
+/**
+ * chrome.storage.sync.get that rejects when lastError is set.
+ */
+function getSyncStorage(
+  keys: string | string[] | null
+): Promise<Record<string, unknown>> {
+  return new Promise((resolve, reject) => {
+    chrome.storage.sync.get(keys, (result) => {
+      if (chrome.runtime.lastError) {
+        reject(new Error(chrome.runtime.lastError.message));
+        return;
+      }
+      resolve(result ?? {});
+    });
+  });
+}
+
+/**
+ * chrome.storage.sync.remove that rejects when lastError is set.
+ */
+function removeSyncStorage(keys: string | string[]): Promise<void> {
+  return new Promise((resolve, reject) => {
+    chrome.storage.sync.remove(keys, () => {
+      if (chrome.runtime.lastError) {
+        reject(new Error(chrome.runtime.lastError.message));
+        return;
+      }
+      resolve();
+    });
+  });
+}
+
+/**
  * Saves preferences for a domain (stable fingerprint strings).
  * @param domain - The domain to save preferences for
  * @param selectedIds - Set of selected table fingerprints
  */
 async function savePreferences(domain: string, selectedIds: Set<string>): Promise<void> {
   if (!domain) return;
-
-  const prefs: Record<string, string[]> = {};
-  prefs[STORAGE_KEYS.PREFS(domain)] = Array.from(selectedIds);
-
-  return new Promise((resolve) => {
-    chrome.storage.sync.set(prefs, resolve);
-  });
+  await setSyncStorage({ [STORAGE_KEYS.PREFS(domain)]: Array.from(selectedIds) });
 }
 
 /**
@@ -192,16 +233,11 @@ async function loadPreferences(domain: string): Promise<Array<string | number> |
   if (!domain) return null;
 
   const key = STORAGE_KEYS.PREFS(domain);
-  return new Promise((resolve) => {
-    chrome.storage.sync.get(key, (result) => {
-      if (Object.prototype.hasOwnProperty.call(result, key)) {
-        const savedIds = (result[key] as Array<string | number>) || [];
-        resolve(savedIds);
-      } else {
-        resolve(null);
-      }
-    });
-  });
+  const result = await getSyncStorage(key);
+  if (Object.prototype.hasOwnProperty.call(result, key)) {
+    return (result[key] as Array<string | number>) || [];
+  }
+  return null;
 }
 
 /**
@@ -210,11 +246,7 @@ async function loadPreferences(domain: string): Promise<Array<string | number> |
  */
 async function clearPreferences(domain: string): Promise<void> {
   if (!domain) return;
-
-  const key = STORAGE_KEYS.PREFS(domain);
-  return new Promise((resolve) => {
-    chrome.storage.sync.remove(key, resolve);
-  });
+  await removeSyncStorage(STORAGE_KEYS.PREFS(domain));
 }
 
 /**
@@ -222,37 +254,27 @@ async function clearPreferences(domain: string): Promise<void> {
  * @returns Object mapping domains to their table ID arrays (fingerprints or legacy numbers)
  */
 async function getAllPreferences(): Promise<Record<string, Array<string | number>>> {
-  return new Promise((resolve) => {
-    chrome.storage.sync.get(null, (result) => {
-      const prefs: Record<string, Array<string | number>> = {};
-      Object.keys(result).forEach(key => {
-        if (key.startsWith(STORAGE_KEYS.PREFS_PREFIX)) {
-          const domain = key.replace(STORAGE_KEYS.PREFS_PREFIX, '');
-          prefs[domain] = result[key] as Array<string | number>;
-        }
-      });
-      resolve(prefs);
-    });
+  const result = await getSyncStorage(null);
+  const prefs: Record<string, Array<string | number>> = {};
+  Object.keys(result).forEach(key => {
+    if (key.startsWith(STORAGE_KEYS.PREFS_PREFIX)) {
+      const domain = key.replace(STORAGE_KEYS.PREFS_PREFIX, '');
+      prefs[domain] = result[key] as Array<string | number>;
+    }
   });
+  return prefs;
 }
 
 /**
  * Clears all preferences (both domain and pattern).
  */
 async function clearAllPreferences(): Promise<void> {
-  await Promise.all([
-    new Promise<void>((resolve) => {
-      chrome.storage.sync.get(null, (result) => {
-        const keysToRemove = Object.keys(result).filter(key => key.startsWith(STORAGE_KEYS.PREFS_PREFIX));
-        if (keysToRemove.length > 0) {
-          chrome.storage.sync.remove(keysToRemove, () => resolve());
-        } else {
-          resolve();
-        }
-      });
-    }),
-    clearAllPatternPreferences()
-  ]);
+  const result = await getSyncStorage(null);
+  const keysToRemove = Object.keys(result).filter(key => key.startsWith(STORAGE_KEYS.PREFS_PREFIX));
+  if (keysToRemove.length > 0) {
+    await removeSyncStorage(keysToRemove);
+  }
+  await clearAllPatternPreferences();
 }
 
 /**
@@ -262,11 +284,7 @@ async function clearAllPreferences(): Promise<void> {
  */
 async function savePrefsEnabled(domain: string, enabled: boolean): Promise<void> {
   if (!domain) return;
-
-  const key = STORAGE_KEYS.PREFS_ENABLED(domain);
-  return new Promise((resolve) => {
-    chrome.storage.sync.set({ [key]: enabled }, resolve);
-  });
+  await setSyncStorage({ [STORAGE_KEYS.PREFS_ENABLED(domain)]: enabled });
 }
 
 /**
@@ -278,15 +296,8 @@ async function loadPrefsEnabled(domain: string): Promise<boolean> {
   if (!domain) return false;
 
   const key = STORAGE_KEYS.PREFS_ENABLED(domain);
-  return new Promise((resolve) => {
-    chrome.storage.sync.get(key, (result) => {
-      if (result[key] === undefined) {
-        resolve(false);
-      } else {
-        resolve(result[key] as boolean);
-      }
-    });
-  });
+  const result = await getSyncStorage(key);
+  return result[key] === undefined ? false : (result[key] as boolean);
 }
 
 // ===== URL Pattern Preference Functions =====
@@ -296,11 +307,8 @@ async function loadPrefsEnabled(domain: string): Promise<boolean> {
  * @returns Array of pattern preferences
  */
 async function loadAllPatternPreferences(): Promise<PatternPreference[]> {
-  return new Promise((resolve) => {
-    chrome.storage.sync.get(STORAGE_KEYS.PATTERN_PREFS, (result) => {
-      resolve((result[STORAGE_KEYS.PATTERN_PREFS] as PatternPreference[]) || []);
-    });
-  });
+  const result = await getSyncStorage(STORAGE_KEYS.PATTERN_PREFS);
+  return (result[STORAGE_KEYS.PATTERN_PREFS] as PatternPreference[]) || [];
 }
 
 /**
@@ -327,7 +335,7 @@ async function savePatternPreferences(pattern: string, domain: string, tableIds:
     allPrefs.push(prefData);
   }
 
-  await chrome.storage.sync.set({ [STORAGE_KEYS.PATTERN_PREFS]: allPrefs });
+  await setSyncStorage({ [STORAGE_KEYS.PATTERN_PREFS]: allPrefs });
 }
 
 /**
@@ -337,14 +345,14 @@ async function savePatternPreferences(pattern: string, domain: string, tableIds:
 async function deletePatternPreferences(pattern: string): Promise<void> {
   const allPrefs = await loadAllPatternPreferences();
   const filtered = allPrefs.filter(p => p.pattern !== pattern);
-  await chrome.storage.sync.set({ [STORAGE_KEYS.PATTERN_PREFS]: filtered });
+  await setSyncStorage({ [STORAGE_KEYS.PATTERN_PREFS]: filtered });
 }
 
 /**
  * Clears all pattern preferences.
  */
 async function clearAllPatternPreferences(): Promise<void> {
-  await chrome.storage.sync.set({ [STORAGE_KEYS.PATTERN_PREFS]: [] });
+  await setSyncStorage({ [STORAGE_KEYS.PATTERN_PREFS]: [] });
 }
 
 // ===== Pattern Builder UI Functions =====
@@ -432,8 +440,13 @@ async function saveCurrentPattern(): Promise<void> {
     return;
   }
 
-  await savePatternPreferences(pattern, currentDomain, selectedTables);
-  showNotification(`Pattern saved: ${pattern}`, 'success');
+  try {
+    await savePatternPreferences(pattern, currentDomain, selectedTables);
+    showNotification(`Pattern saved: ${pattern}`, 'success');
+  } catch (error) {
+    const message = (error as Error).message || 'Could not save pattern.';
+    showNotification(`Could not save pattern: ${message}`, 'error');
+  }
 }
 
 /**
@@ -460,10 +473,18 @@ async function loadPreferencesList(): Promise<void> {
   const domainList = getElementById('domainPrefsList');
   const patternList = getElementById('patternPrefsList');
 
-  const [domainPrefs, patternPrefs] = await Promise.all([
-    getAllPreferences(),
-    loadAllPatternPreferences()
-  ]);
+  let domainPrefs: Record<string, Array<string | number>>;
+  let patternPrefs: PatternPreference[];
+  try {
+    [domainPrefs, patternPrefs] = await Promise.all([
+      getAllPreferences(),
+      loadAllPatternPreferences()
+    ]);
+  } catch (error) {
+    const message = (error as Error).message || 'Could not load preferences.';
+    showNotification(`Could not load preferences: ${message}`, 'error');
+    return;
+  }
 
   // Render domain prefs
   const domains = Object.keys(domainPrefs);
@@ -548,12 +569,17 @@ async function loadPreferencesList(): Promise<void> {
     btn.addEventListener('click', async (e) => {
       const target = e.currentTarget as HTMLButtonElement;
       const type = target.dataset.type;
-      if (type === 'domain') {
-        await clearPreferences(target.dataset.domain!);
-      } else {
-        await deletePatternPreferences(target.dataset.pattern!);
+      try {
+        if (type === 'domain') {
+          await clearPreferences(target.dataset.domain!);
+        } else {
+          await deletePatternPreferences(target.dataset.pattern!);
+        }
+        await loadPreferencesList();
+      } catch (error) {
+        const message = (error as Error).message || 'Could not clear preference.';
+        showNotification(`Could not clear preference: ${message}`, 'error');
       }
-      loadPreferencesList();
     });
   });
 }
@@ -650,7 +676,7 @@ function downloadFile(format: CopyFormat): void {
     mimeType = 'text/markdown';
     extension = 'md';
   } else {
-    const csvTables = formatToCSV(selectedTablesData);
+    const csvTables = formatToCSV(selectedTablesData, getMarkdownFormatOptions());
     content = csvTables.join('\n\n');
     mimeType = 'text/csv';
     extension = 'csv';
@@ -691,7 +717,7 @@ async function copyToClipboard(format: CopyFormat): Promise<void> {
       content = formatToMarkdown(selectedTablesData, getMarkdownFormatOptions());
       dataSize = calculateDataSize(content);
     } else {
-      const csvTables = formatToCSV(selectedTablesData);
+      const csvTables = formatToCSV(selectedTablesData, getMarkdownFormatOptions());
       // Combine all CSV tables with double newline separator
       content = csvTables.join('\n\n');
       dataSize = calculateDataSize(content);
@@ -852,8 +878,7 @@ async function loadTableData(): Promise<{ tab: chrome.tabs.Tab; tables: TableDat
         msg.includes('sendMessage timeout')) {
       const retryReady = await ensureContentScript(tab.id!);
       if (!retryReady) throw err;
-      response = await sendMessageToTab(tab.id!, { action: 'extractTables' })
-        .catch(() => ({ tables: [] }));
+      response = await sendMessageToTab(tab.id!, { action: 'extractTables' });
     } else {
       throw err;
     }
@@ -879,19 +904,16 @@ async function loadSavedPreferences(
     loadAllPatternPreferences()
   ]);
 
-  const patternTables = getMatchingPatternTables(currentTabUrl, patternPrefs);
+  const patternMatch = matchPatternPreferences(currentTabUrl, patternPrefs);
 
-  // No domain key and no pattern match → default select-all (null).
-  // Empty stored arrays still resolve to an empty selection set.
-  if (domainPrefs === null && patternTables.size === 0) {
-    return { savedPreferences: null, prefsEnabled };
-  }
-
-  const mergedRaw: Array<string | number> = [
-    ...(domainPrefs || []),
-    ...Array.from(patternTables)
-  ];
-  const mergedPreferences = resolveSavedTableIds(mergedRaw, currentTables);
+  // Resolve domain and pattern sources separately, then union. Concatenating
+  // first used to drop legacy numeric ids when mixed with fingerprints.
+  // A matching pattern with tables: [] is select-none, not "no pattern."
+  const mergedPreferences = mergePreferenceSources(
+    domainPrefs,
+    { matched: patternMatch.matched, ids: patternMatch.tables },
+    currentTables
+  );
 
   return { savedPreferences: mergedPreferences, prefsEnabled };
 }
@@ -991,13 +1013,21 @@ function createTablePreviewElement(table: TableData, tabId: number, savedPrefere
 function setupSaveDomainButton(): void {
   const btn = getElementByIdTyped<HTMLButtonElement>('saveDomainBtn');
   btn.addEventListener('click', async () => {
-    if (currentDomain) {
+    if (!currentDomain) return;
+    if (!canPersistDomainSelection(extractedTables.length)) {
+      showNotification('No tables on this page to save for this domain.', 'warning');
+      return;
+    }
+    try {
       await savePrefsEnabled(currentDomain, true);
       await savePreferences(currentDomain, selectedTables);
       btn.textContent = 'Saved!';
       setTimeout(() => {
         btn.textContent = 'Save domain';
       }, 1500);
+    } catch (error) {
+      const message = (error as Error).message || 'Could not save preferences.';
+      showNotification(`Could not save preferences: ${message}`, 'error');
     }
   });
 }
@@ -1045,6 +1075,12 @@ async function extractTables(): Promise<void> {
   copyBtn.disabled = true;
   selectedTables.clear();
   tableList.classList.remove('visible');
+  // Don't offer domain/pattern save until this page has tables (empty
+  // prefs_<domain> means "select none" site-wide).
+  savePreferenceSection.hidden = true;
+  savePreferenceSection.classList.remove('visible');
+  const saveDomainBtn = getElementByIdTyped<HTMLButtonElement>('saveDomainBtn');
+  saveDomainBtn.disabled = true;
 
   const refreshBtnEl = document.getElementById('refreshTablesBtn') as HTMLButtonElement | null;
   if (refreshBtnEl) refreshBtnEl.disabled = true;
@@ -1059,10 +1095,21 @@ async function extractTables(): Promise<void> {
       statusDiv.textContent = 'No tables found on this page.';
       statusDiv.className = 'status warning';
       tableList.classList.add('visible');
+      savePreferenceSection.hidden = true;
+      saveDomainBtn.disabled = true;
       return;
     }
 
-    const { savedPreferences } = await loadSavedPreferences(currentDomain, tables);
+    savePreferenceSection.hidden = false;
+    saveDomainBtn.disabled = false;
+
+    let savedPreferences: Set<string> | null = null;
+    try {
+      ({ savedPreferences } = await loadSavedPreferences(currentDomain, tables));
+    } catch (error) {
+      const message = (error as Error).message || 'Could not load preferences.';
+      showNotification(`Could not load preferences: ${message}`, 'warning');
+    }
 
     statusDiv.textContent = '';
     statusDiv.className = 'status';
@@ -1116,7 +1163,14 @@ async function extractTables(): Promise<void> {
     }
 
   } catch (error) {
-    statusDiv.textContent = 'Error: Please refresh the page and try again.';
+    const msg = (error as Error).message || '';
+    const isExtractTransport =
+      msg.includes('Receiving end does not exist') ||
+      msg.includes('Could not establish connection') ||
+      msg.includes('sendMessage timeout');
+    statusDiv.textContent = isExtractTransport
+      ? 'Could not extract tables (timeout or connection). Refresh the page and try again.'
+      : 'Error: Please refresh the page and try again.';
     statusDiv.className = 'status error';
     console.error('Extraction error:', error);
     if (refreshBtnEl) refreshBtnEl.disabled = false;
@@ -1300,9 +1354,14 @@ document.addEventListener('DOMContentLoaded', async () => {
   getElementById('clearAllPrefsBtn').addEventListener('click', async () => {
     const confirmed = await showConfirmDialog('Clear all saved preferences?');
     if (confirmed) {
-      await clearAllPreferences();
-      loadPreferencesList();
-      showNotification('All preferences cleared', 'success');
+      try {
+        await clearAllPreferences();
+        await loadPreferencesList();
+        showNotification('All preferences cleared', 'success');
+      } catch (error) {
+        const message = (error as Error).message || 'Could not clear preferences.';
+        showNotification(`Could not clear preferences: ${message}`, 'error');
+      }
     }
   });
 

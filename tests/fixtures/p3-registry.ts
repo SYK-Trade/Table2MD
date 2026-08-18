@@ -10,8 +10,9 @@
  * - RTL / CJK / combining marks pass through extract + GFM format intact
  * - Div-based ARIA grids are NOT extracted (tables only; product gap / non-goal)
  *
- * Note: normalizeText maps zero-width chars (ZWJ/ZWNJ etc.) to spaces.
- * These fixtures intentionally avoid ZWJ/ZWNJ so we test locale text, not that policy.
+ * Note: normalizeText keeps ZWJ/ZWNJ intact and strips other zero-width
+ * format chars (ZWSP, WJ, BOM). These fixtures stay on locale text; ZWJ
+ * sequences are covered in content.extractor unit tests.
  *
  * If a test fails, fix the product (or correct a mistaken expectation).
  * Do not "fix" by overwriting expected* from a buggy run.

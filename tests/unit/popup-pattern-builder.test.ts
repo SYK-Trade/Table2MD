@@ -180,7 +180,7 @@ describe('popup.js Pattern Builder Functions', () => {
     it('should display original URL when no wildcards', () => {
       const segments = parseUrlIntoSegments('https://example.com/path');
       const pattern = updatePatternDisplay(segments, new Set());
-      expect(pattern).toBe('https://example.com/path/');
+      expect(pattern).toBe('https://example.com/path');
     });
 
     it('should display pattern with single wildcard', () => {
@@ -424,7 +424,7 @@ describe('popup.js Pattern Builder Functions', () => {
 
     it('should combine tables from multiple matching patterns', () => {
       const patterns: PatternPreference[] = [
-        { id: '1', pattern: 'https://*.com/*', domain: 'a', createdAt: 1, tables: [0, 1] },
+        { id: '1', pattern: '*://example.com/*', domain: 'a', createdAt: 1, tables: [0, 1] },
         { id: '2', pattern: 'https://example.com/*', domain: 'b', createdAt: 2, tables: [1, 2] }
       ];
       const result = getMatchingPatternTables('https://example.com/path', patterns);
@@ -438,7 +438,7 @@ describe('popup.js Pattern Builder Functions', () => {
 
     it('should not duplicate table IDs from multiple patterns', () => {
       const patterns: PatternPreference[] = [
-        { id: '1', pattern: 'https://*.com/*', domain: 'a', createdAt: 1, tables: [1, 2] },
+        { id: '1', pattern: '*://example.com/*', domain: 'a', createdAt: 1, tables: [1, 2] },
         { id: '2', pattern: 'https://example.com/*', domain: 'b', createdAt: 2, tables: [2, 3] }
       ];
       const result = getMatchingPatternTables('https://example.com/path', patterns);

@@ -24,7 +24,8 @@ import {
   createDebouncedHighlight,
   shouldIncludeTable,
   isPureLinkRowTable,
-  CONFIG
+  CONFIG,
+  MAX_CELL_SPAN
 } from '@/content/table-extractor';
 
 describe('buildHeadingCache', () => {
@@ -140,6 +141,23 @@ describe('findClosestHeading', () => {
     headings = buildHeadingCache();
     const result = findClosestHeading(table, headings);
     expect(result?.textContent).toBe('Before');
+  });
+
+  it('should ignore a heading that lives inside a previous table', () => {
+    document.body.innerHTML = `
+      <h1>Annual Report</h1>
+      <table id="t1">
+        <tr><th><h2>Q1 breakdown</h2></th><th>x</th></tr>
+        <tr><td>a</td><td>b</td></tr>
+      </table>
+      <table id="t2">
+        <tr><td>c</td><td>d</td></tr>
+      </table>
+    `;
+    const t2 = document.getElementById('t2') as HTMLTableElement;
+    headings = buildHeadingCache();
+    const result = findClosestHeading(t2, headings);
+    expect(result?.textContent).toBe('Annual Report');
   });
 
   it('should prefer parent containing heading over preceding heading', () => {
@@ -374,6 +392,40 @@ describe('extractTableData', () => {
     ]);
   });
 
+  it('should clamp excess rowspan to existing table rows (no phantom rows)', () => {
+    document.body.innerHTML = `
+      <table>
+        <tr><td rowspan="10">A</td><td>B</td></tr>
+        <tr><td>C</td></tr>
+      </table>
+    `;
+    const table = document.querySelector('table') as HTMLTableElement;
+    const result = extractTableData(table);
+    expect(result).toHaveLength(2);
+    expect(result).toEqual([
+      ['A', 'B'],
+      ['', 'C']
+    ]);
+  });
+
+  it('should clamp huge colspan/rowspan so extract does not hang', () => {
+    document.body.innerHTML = `
+      <table>
+        <tr><td colspan="9999999" rowspan="9999999">A</td></tr>
+        <tr><td>B</td></tr>
+      </table>
+    `;
+    const table = document.querySelector('table') as HTMLTableElement;
+    const started = Date.now();
+    const result = extractTableData(table);
+    expect(Date.now() - started).toBeLessThan(1000);
+    expect(result).toHaveLength(2);
+    // colspan clamps to 1000; row 2's real cell lands after the covered span
+    expect(result[0].length).toBe(MAX_CELL_SPAN + 1);
+    expect(result[0][0]).toBe('A');
+    expect(result[1][MAX_CELL_SPAN]).toBe('B');
+  });
+
   it('should collapse newlines from multi-line header cells', () => {
     document.body.innerHTML = `
       <table>
@@ -386,6 +438,92 @@ describe('extractTableData', () => {
     expect(result[0][0]).toBe('CMP Rs.');
     expect(result[0][1]).toBe('OPM %');
     expect(result[1]).toEqual(['100', '20']);
+  });
+
+  it('should separate stacked block labels the same way as br', () => {
+    document.body.innerHTML = `
+      <table>
+        <tr><th><div>CMP</div><div>Rs.</div></th><td>1</td></tr>
+      </table>
+    `;
+    const table = document.querySelector('table') as HTMLTableElement;
+    expect(extractTableData(table)[0][0]).toBe('CMP Rs.');
+  });
+
+  it('should ignore script and style text inside cells', () => {
+    document.body.innerHTML = `
+      <table>
+        <tr><td>Price<script>void(0)</script><style>.x{}</style></td><td>2</td></tr>
+      </table>
+    `;
+    const table = document.querySelector('table') as HTMLTableElement;
+    expect(extractTableData(table)[0][0]).toBe('Price');
+  });
+
+  it('should use form control values and image alt text', () => {
+    document.body.innerHTML = `
+      <table>
+        <tr>
+          <td><input value="98"></td>
+          <td><img alt="Yes"></td>
+        </tr>
+      </table>
+    `;
+    const table = document.querySelector('table') as HTMLTableElement;
+    expect(extractTableData(table)[0]).toEqual(['98', 'Yes']);
+  });
+
+  it('should export checkbox and radio values only when checked', () => {
+    document.body.innerHTML = `
+      <table>
+        <tr>
+          <td><input type="checkbox" checked></td>
+          <td><input type="checkbox"></td>
+          <td><input type="radio" name="g" value="yes" checked></td>
+          <td><input type="radio" name="g" value="no"></td>
+        </tr>
+      </table>
+    `;
+    const table = document.querySelector('table') as HTMLTableElement;
+    expect(extractTableData(table)[0]).toEqual(['on', '', 'yes', '']);
+  });
+
+  it('should skip hidden siblings inside a cell', () => {
+    document.body.innerHTML = `
+      <table>
+        <tr>
+          <td>Visible<span hidden>mobile</span><span aria-hidden="true">aria</span></td>
+          <td>ok</td>
+        </tr>
+      </table>
+    `;
+    const table = document.querySelector('table') as HTMLTableElement;
+    expect(extractTableData(table)[0][0]).toBe('Visible');
+  });
+
+  it('should keep ZWJ emoji sequences and strip other zero-width chars', () => {
+    const family = '👨\u200D👩\u200D👧';
+    document.body.innerHTML = `
+      <table>
+        <tr><td>${family}</td><td>a\u200Bb</td></tr>
+      </table>
+    `;
+    const table = document.querySelector('table') as HTMLTableElement;
+    const result = extractTableData(table);
+    expect(result[0][0]).toBe(family);
+    expect(result[0][1]).toBe('ab');
+  });
+
+  it('should keep ZWNJ so conjuncts are not split', () => {
+    const indic = 'क्ष';
+    const withZwnj = `क\u200Cष`;
+    document.body.innerHTML = `
+      <table>
+        <tr><td>${withZwnj}</td><td>${indic}</td></tr>
+      </table>
+    `;
+    const table = document.querySelector('table') as HTMLTableElement;
+    expect(extractTableData(table)[0][0]).toBe(withZwnj);
   });
 
   it('should merge multi-row thead labels into one header row', () => {
@@ -468,6 +606,61 @@ describe('countHeaderRows / mergeHeaderRows', () => {
     expect(mergeHeaderRows(rows, 2)).toEqual([
       ['Name', 'CMP Rs.', 'Debt']
     ]);
+  });
+
+  it('should ignore empty thead rows so body rows are not merged into the header', () => {
+    document.body.innerHTML = `
+      <table>
+        <thead>
+          <tr></tr>
+          <tr><th>Name</th><th>Age</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>Alice</td><td>30</td></tr>
+          <tr><td>Bob</td><td>25</td></tr>
+        </tbody>
+      </table>
+    `;
+    const table = document.querySelector('table') as HTMLTableElement;
+    expect(countHeaderRows(table)).toBe(1);
+    const result = extractTableData(table);
+    expect(result).toEqual([
+      ['Name', 'Age'],
+      ['Alice', '30'],
+      ['Bob', '25']
+    ]);
+  });
+
+  it('should not collapse an all-th list into a single excluded cell', () => {
+    document.body.innerHTML = `
+      <table>
+        <tr><th>Apple</th></tr>
+        <tr><th>Banana</th></tr>
+        <tr><th>Cherry</th></tr>
+      </table>
+    `;
+    const table = document.querySelector('table') as HTMLTableElement;
+    expect(countHeaderRows(table)).toBe(1);
+    const result = extractTableData(table);
+    expect(result).toEqual([['Apple'], ['Banana'], ['Cherry']]);
+    expect(shouldIncludeTable(table, result)).toBe(true);
+  });
+
+  it('should not collapse a thead-wrapped all-th list into a single excluded cell', () => {
+    document.body.innerHTML = `
+      <table>
+        <thead>
+          <tr><th>Apple</th></tr>
+          <tr><th>Banana</th></tr>
+          <tr><th>Cherry</th></tr>
+        </thead>
+      </table>
+    `;
+    const table = document.querySelector('table') as HTMLTableElement;
+    expect(countHeaderRows(table)).toBe(1);
+    const result = extractTableData(table);
+    expect(result).toEqual([['Apple'], ['Banana'], ['Cherry']]);
+    expect(shouldIncludeTable(table, result)).toBe(true);
   });
 });
 
@@ -579,6 +772,55 @@ describe('detectFirstRowIsHeader', () => {
     `;
     const table = document.querySelector('table') as HTMLTableElement;
     expect(detectFirstRowIsHeader(table)).toBe(false);
+  });
+
+  it('should not treat an empty leading tr as a header', () => {
+    document.body.innerHTML = `
+      <table>
+        <tr></tr>
+        <tr><td>Alice</td><td>30</td></tr>
+        <tr><td>Bob</td><td>25</td></tr>
+      </table>
+    `;
+    const table = document.querySelector('table') as HTMLTableElement;
+    expect(detectFirstRowIsHeader(table)).toBe(false);
+    const extracted = extractTablesFromDocument();
+    expect(extracted).toHaveLength(1);
+    expect(extracted[0].firstRowIsHeader).toBe(false);
+    expect(extracted[0].data).toEqual([
+      ['Alice', '30'],
+      ['Bob', '25']
+    ]);
+  });
+
+  it('should ignore a thead that only has empty rows', () => {
+    document.body.innerHTML = `
+      <table>
+        <thead><tr></tr></thead>
+        <tbody>
+          <tr><td>Alice</td><td>30</td></tr>
+          <tr><td>Bob</td><td>25</td></tr>
+        </tbody>
+      </table>
+    `;
+    const table = document.querySelector('table') as HTMLTableElement;
+    expect(detectFirstRowIsHeader(table)).toBe(false);
+  });
+
+  it('should still treat a thead with a real header row as a header', () => {
+    document.body.innerHTML = `
+      <table>
+        <thead>
+          <tr></tr>
+          <tr><th>Name</th><th>Age</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>Alice</td><td>30</td></tr>
+        </tbody>
+      </table>
+    `;
+    const table = document.querySelector('table') as HTMLTableElement;
+    expect(detectFirstRowIsHeader(table)).toBe(true);
   });
 });
 
@@ -761,8 +1003,26 @@ describe('extractTablesFromDocument', () => {
     const result = extractTablesFromDocument();
     const tables = document.querySelectorAll('table');
     expect(tables[0].dataset.table2mdId).toBe(result[0].id);
-    expect(tables[0].dataset.tableId).toBe(result[0].id);
+    expect(tables[0].dataset.tableId).toBeUndefined();
     expect(tables[1].dataset.table2mdId).toBe(result[1].id);
+    expect(tables[1].dataset.tableId).toBeUndefined();
+  });
+
+  it('should not overwrite or delete a page-owned data-table-id', () => {
+    document.body.innerHTML = `
+      <table data-table-id="users-table"><tr><td>Keep</td><td>Me</td></tr></table>
+      <table data-table-id="nav-table" role="presentation"><tr><td>Nav</td><td>Home</td></tr></table>
+      <table data-table-id="dot"><tr><td>•</td></tr></table>
+    `;
+    const result = extractTablesFromDocument();
+    expect(result).toHaveLength(1);
+    const [kept, nav, decorative] = Array.from(document.querySelectorAll('table'));
+    expect(kept.dataset.tableId).toBe('users-table');
+    expect(kept.dataset.table2mdId).toBe(result[0].id);
+    expect(nav.dataset.tableId).toBe('nav-table');
+    expect(nav.dataset.table2mdId).toBeUndefined();
+    expect(decorative.dataset.tableId).toBe('dot');
+    expect(decorative.dataset.table2mdId).toBeUndefined();
   });
 
   it('should skip role=presentation and 1x1 decorative tables', () => {
@@ -814,6 +1074,12 @@ describe('extractTablesFromDocument', () => {
       ['Col', 'Val'],
       ['Inside', '99'],
     ]);
+
+    const frameEl = doc.querySelector('table') as HTMLTableElement;
+    expect(doc.getElementById('table2md-flash-styles')).not.toBeNull();
+    frameEl.scrollIntoView = vi.fn();
+    flashTable(frameEl);
+    expect(frameEl.classList.contains('table2md-flash')).toBe(true);
   });
 
   it('should skip tables with no data rows', () => {

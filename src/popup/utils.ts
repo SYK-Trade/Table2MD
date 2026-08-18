@@ -129,7 +129,9 @@ export function urlMatchesPattern(url: string, pattern: string): boolean {
         const isLast = i === value.length - 1;
 
         if (inHost && nextChar === '.') {
-          regex += '(?:[^/]*\\.)?';
+          // Required host prefix (Chrome-like): *.example.com matches
+          // api.example.com and a.b.example.com, but not the apex.
+          regex += '(?:[^/]+\\.)';
           i += 1;
           continue;
         }
@@ -164,7 +166,7 @@ export function urlMatchesPattern(url: string, pattern: string): boolean {
 
   const normalizedRest = `${urlObj.host}${urlObj.pathname}${urlObj.search}${urlObj.hash}`;
   if (regex.test(urlRestRaw)) return true;
-  // if (urlRestRaw !== normalizedRest && regex.test(normalizedRest)) return true;
+  if (urlRestRaw !== normalizedRest && regex.test(normalizedRest)) return true;
   return false;
 }
 
@@ -207,22 +209,33 @@ export function parseUrlIntoSegments(url: string): UrlSegment[] {
 
   segments.push({ text: urlObj.protocol + '//', type: 'protocol' });
 
+  const portSuffix = urlObj.port ? `:${urlObj.port}` : '';
   const hostParts = urlObj.hostname.split('.').filter(Boolean);
-  if (hostParts.length <= 1) {
-    segments.push({ text: `${urlObj.hostname}/`, type: 'host' });
-  } else if (hostParts.length === 2) {
-    segments.push({ text: `${urlObj.hostname}/`, type: 'host' });
+  const isIPv6 = urlObj.hostname.includes(':');
+  const isIPv4 = /^(?:\d{1,3}\.){3}\d{1,3}$/.test(urlObj.hostname);
+  if (isIPv4 || isIPv6 || hostParts.length <= 2) {
+    // Use host (not hostname) so IPv6 keeps brackets. Chrome hostname is
+    // `::1`; matcher remainder is `[::1]:port`. host is the same in both.
+    segments.push({ text: `${urlObj.host}/`, type: 'host' });
   } else {
     const mainDomain = hostParts.slice(-2).join('.');
     hostParts.slice(0, -2).forEach(part => {
       segments.push({ text: `${part}.`, type: 'host' });
     });
-    segments.push({ text: `${mainDomain}/`, type: 'host' });
+    segments.push({ text: `${mainDomain}${portSuffix}/`, type: 'host' });
   }
 
   const pathParts = urlObj.pathname.split('/').filter(p => p);
-  pathParts.forEach(part => {
-    segments.push({ text: part + '/', type: 'path' });
+  const pathnameEndsWithSlash = urlObj.pathname.endsWith('/');
+  pathParts.forEach((part, i) => {
+    const isLastPath = i === pathParts.length - 1;
+    // Keep `/` as a separator between path segments. Only the last path
+    // segment gets a trailing slash when the original URL actually had one.
+    if (isLastPath && !pathnameEndsWithSlash) {
+      segments.push({ text: part, type: 'path' });
+    } else {
+      segments.push({ text: part + '/', type: 'path' });
+    }
   });
 
   if (urlObj.search) {
@@ -260,7 +273,7 @@ export function buildPatternFromSegments(
       const isLast = idx === segments.length - 1;
 
       if (seg.type === 'protocol') {
-        return isLast ? '*' : '*/';
+        return '*://';
       }
 
       if (seg.text.endsWith('/') && !isLast) {
@@ -324,6 +337,7 @@ export function escapeMarkdownCell(cell: string): string {
     .replace(/[\r\n\u2028\u2029]+/g, ' ')
     .replace(/\s+/g, ' ')
     .trim()
+    .replace(/\\/g, '\\\\')
     .replace(/\|/g, '\\|');
 }
 
@@ -396,27 +410,56 @@ export function formatToMarkdown(
 export type CopyFormat = 'markdown' | 'csv';
 
 /**
+ * RFC 4180-style CSV field: quote when the value contains a comma, quote,
+ * CR, or LF. Isolated `\r` must be quoted the same way as `\n`.
+ */
+function escapeCsvField(value: string): string {
+  const cellText = String(value).trim();
+  if (
+    cellText.includes(',') ||
+    cellText.includes('"') ||
+    cellText.includes('\n') ||
+    cellText.includes('\r')
+  ) {
+    return `"${cellText.replace(/"/g, '""')}"`;
+  }
+  return cellText;
+}
+
+/**
  * Formats an array of tables to CSV format (one string per table).
+ * Heading is quoted like a cell so commas in captions stay one column.
+ * Honors the same first-row-is-header override as Markdown.
  * @param tables - Array of table data objects
+ * @param options - Optional formatting overrides
  * @returns Array of CSV formatted strings (one per table)
  */
-export function formatToCSV(tables: TableData[]): string[] {
+export function formatToCSV(
+  tables: TableData[],
+  options?: FormatMarkdownOptions
+): string[] {
   return tables.map(table => {
-    // Format heading as a plain line (without # prefix)
-    const headingLine = table.heading;
+    const headingLine = escapeCsvField(table.heading);
+    const useFirstRowAsHeader =
+      options?.firstRowIsHeader ?? table.firstRowIsHeader ?? true;
 
-    const rows = table.data.map(row =>
-      row.map(cell => {
-        const cellText = String(cell).trim();
-        // Escape cells containing commas, quotes, or newlines
-        if (cellText.includes(',') || cellText.includes('"') || cellText.includes('\n')) {
-          return `"${cellText.replace(/"/g, '""')}"`;
-        }
-        return cellText;
-      }).join(',')
+    const colCount = table.data.length > 0
+      ? Math.max(...table.data.map(row => row.length), 0)
+      : 0;
+
+    const bodyRows = table.data.map(row =>
+      row.map(cell => escapeCsvField(cell)).join(',')
     );
 
-    return `${headingLine}\n${rows.join('\n')}`;
+    if (!useFirstRowAsHeader && colCount > 0) {
+      const synthetic = Array.from(
+        { length: colCount },
+        (_, i) => escapeCsvField(`Column ${i + 1}`)
+      ).join(',');
+      return `${headingLine}\n${synthetic}\n${bodyRows.join('\n')}`;
+    }
+
+    return `${headingLine}\n${bodyRows.join('\n')}`;
   });
 }
 
@@ -470,6 +513,15 @@ export const STORAGE_KEYS = {
 } as const;
 
 /**
+ * Domain save writes prefs_<domain> = selected fingerprints.
+ * An empty array means "select none" on every page of that domain, so a
+ * no-table page must not persist — it would uncheck tables elsewhere.
+ */
+export function canPersistDomainSelection(extractedTableCount: number): boolean {
+  return extractedTableCount > 0;
+}
+
+/**
  * Configuration constants
  */
 export const CONFIG = {
@@ -505,8 +557,9 @@ export function isLegacyNumericIds(ids: unknown[]): ids is number[] {
 
 /**
  * Maps saved preference ids onto current table fingerprints.
- * - String fingerprints: keep if present on current tables
- * - Legacy number indices: best-effort map by extract order when index is in range
+ * Numeric values are legacy extract-order indices; strings are fingerprints.
+ * Mixed arrays (domain fingerprints + pattern indices after a partial
+ * upgrade) resolve both sides — numbers are never stringified to `"0"`.
  */
 export function resolveSavedTableIds(
   saved: Array<string | number> | null | undefined,
@@ -517,38 +570,85 @@ export function resolveSavedTableIds(
 
   const currentIds = new Set(currentTables.map(t => t.id));
 
-  if (isLegacyNumericIds(saved as unknown[])) {
-    for (const index of saved as number[]) {
-      if (Number.isInteger(index) && index >= 0 && index < currentTables.length) {
-        resolved.add(currentTables[index].id);
-      }
-    }
-    return resolved;
-  }
-
   for (const id of saved) {
-    const key = String(id);
-    if (currentIds.has(key)) {
-      resolved.add(key);
+    if (typeof id === 'number' && Number.isInteger(id)) {
+      if (id >= 0 && id < currentTables.length) {
+        resolved.add(currentTables[id].id);
+      }
+      continue;
+    }
+    if (typeof id === 'string' && id.length > 0 && currentIds.has(id)) {
+      resolved.add(id);
     }
   }
   return resolved;
 }
 
 /**
+ * Pattern-pref match result. `matched` is true when at least one stored
+ * pattern applies to the URL, even if that pattern's table list is empty
+ * (empty list = select-none, not "no pattern").
+ */
+export interface PatternPreferenceMatch {
+  matched: boolean;
+  tables: Set<string | number>;
+}
+
+/**
+ * Resolve domain prefs and matching pattern ids independently, then union.
+ * Returns null only when neither source exists (default select-all).
+ * An empty stored array still means select-none for that source.
+ * A matching pattern with `tables: []` is select-none, not "no pattern."
+ */
+export function mergePreferenceSources(
+  domainPrefs: Array<string | number> | null,
+  patternSource: { matched: boolean; ids: Iterable<string | number> },
+  currentTables: Array<{ id: string }>
+): Set<string> | null {
+  const patternList = Array.from(patternSource.ids);
+  if (domainPrefs === null && !patternSource.matched) {
+    return null;
+  }
+
+  const merged = new Set<string>();
+  for (const id of resolveSavedTableIds(domainPrefs, currentTables)) {
+    merged.add(id);
+  }
+  for (const id of resolveSavedTableIds(patternList, currentTables)) {
+    merged.add(id);
+  }
+  return merged;
+}
+
+/**
+ * Finds stored URL patterns that match `url` and unions their table ids.
+ * `matched` is true even when the only hit has `tables: []`.
+ */
+export function matchPatternPreferences(
+  url: string,
+  patternPrefs: PatternPreference[]
+): PatternPreferenceMatch {
+  const tables = new Set<string | number>();
+  let matched = false;
+  for (const pref of patternPrefs) {
+    if (urlMatchesPattern(url, pref.pattern)) {
+      matched = true;
+      pref.tables.forEach(id => tables.add(id));
+    }
+  }
+  return { matched, tables };
+}
+
+/**
  * Gets matching table IDs from pattern preferences based on URL.
  * Returns raw stored ids (string fingerprints or legacy numbers).
  * Call resolveSavedTableIds with current tables to map onto fingerprints.
+ * Does not distinguish "no match" from "matched with empty tables" — use
+ * matchPatternPreferences when that distinction matters.
  */
 export function getMatchingPatternTables(
   url: string,
   patternPrefs: PatternPreference[]
 ): Set<string | number> {
-  const matchedIds = new Set<string | number>();
-  for (const pref of patternPrefs) {
-    if (urlMatchesPattern(url, pref.pattern)) {
-      pref.tables.forEach(id => matchedIds.add(id));
-    }
-  }
-  return matchedIds;
+  return matchPatternPreferences(url, patternPrefs).tables;
 }

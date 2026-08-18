@@ -13,7 +13,7 @@ Next steps for features and optimisations, based on the current state of **v1.4.
 | **Escape `\|` (and newlines) in Markdown cells**            | Done — `escapeMarkdownCell` in `formatToMarkdown`   |
 | **Expand `colspan` / `rowspan`**                            | Done — rectangular grid in `extractTableData`       |
 | **Prefer `<caption>` / `aria-label` over “Untitled Table”** | Done — `resolveTableHeading` priority chain         |
-| **Optional “first row is not header”**                      | Done — auto-detect + “First row is header” checkbox |
+| **Optional “first row is not header”**                      | Done — auto-detect + “First row is header” checkbox. Empty leading `<tr>` / empty-only `<thead>` are skipped so the first data row is not stolen as a GFM header. |
 
 ---
 
@@ -22,7 +22,7 @@ Next steps for features and optimisations, based on the current state of **v1.4.
 | Feature                               | Status                                                                                                                                                              |
 | ------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **Filter layout / decorative tables** | Done — `role="presentation"` / `role="none"`, empty grids, 1×1, and single-row pure-link nav via `shouldIncludeTable`. Optional later: class-name blacklists.      |
-| **Stable table IDs (not DOM index)**  | Done — content fingerprints (`heading + shape + first rows + el id + frame path`) with collision suffixes; prefs store string ids (legacy `number[]` index-mapped). |
+| **Stable table IDs (not DOM index)**  | Done — content fingerprints (`heading + shape + first rows + el id + frame path`) with collision suffixes; prefs store string ids. Legacy `number[]` still maps by extract order. Domain and pattern sources resolve independently then union, so a mixed fingerprint + index load does not drop one side. |
 | **Rescan / “Refresh tables”**         | Done — popup **Refresh** button re-runs extract. Optional later: MutationObserver while popup is open.                                                              |
 | **Same-origin iframes**               | Done — `collectTablesFromDocument` walks accessible `contentDocument`s; cross-origin skipped.                                                                       |
 | **Nested tables**                     | Done for extract — nested tables are separate entries; parent cells strip nested table text (P1 fixtures). Hierarchy / UI grouping still optional polish.           |

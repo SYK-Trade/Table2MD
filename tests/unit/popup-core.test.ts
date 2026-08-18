@@ -122,7 +122,7 @@ describe('popup.js Core Functions', () => {
       const pathSegments = segments.filter(segment => segment.type === 'path');
       expect(pathSegments[0].text).toBe('path/');
       expect(pathSegments[1].text).toBe('to/');
-      expect(pathSegments[2].text).toBe('page/');
+      expect(pathSegments[2].text).toBe('page');
     });
 
     it('should parse URL with query parameters', () => {
@@ -132,7 +132,7 @@ describe('popup.js Core Functions', () => {
 
     it('should parse URL with port', () => {
       const segments = parseUrlIntoSegments('https://localhost:8080/path');
-      expect(segments[1].text).toBe('localhost/');
+      expect(segments[1].text).toBe('localhost:8080/');
     });
   });
 
@@ -343,7 +343,7 @@ describe('popup.js Core Functions', () => {
         },
         {
           id: '2',
-          pattern: 'https://*.com/path',
+          pattern: '*://example.com/path',
           domain: 'example.com',
           createdAt: 2,
           tables: [1, 2, 3]
@@ -357,7 +357,7 @@ describe('popup.js Core Functions', () => {
       const prefs = [
         {
           id: '1',
-          pattern: 'https://*.com/*',
+          pattern: '*://example.com/*',
           domain: 'example.com',
           createdAt: 1,
           tables: [0, 1]

@@ -270,20 +270,38 @@ describe('StorageAPI Integration Tests', () => {
 
   describe('Error handling', () => {
     it('should handle storage get errors gracefully', async () => {
-      // Mock a failing get
-      mockChromeAPI.storage.get = vi.fn((keys, callback) => {
+      const originalGet = mockChromeAPI.storage.get;
+      mockChromeAPI.storage.get = vi.fn(() => {
         throw new Error('Storage error');
       });
 
       await expect(storage.get('key')).rejects.toThrow('Storage error');
+      mockChromeAPI.storage.get = originalGet;
     });
 
     it('should handle storage set errors gracefully', async () => {
-      mockChromeAPI.storage.set = vi.fn((items, callback) => {
+      const originalSet = mockChromeAPI.storage.set;
+      mockChromeAPI.storage.set = vi.fn(() => {
         throw new Error('Storage error');
       });
 
       await expect(storage.set({ key: 'value' })).rejects.toThrow('Storage error');
+      mockChromeAPI.storage.set = originalSet;
+    });
+
+    it('should reject set when runtime.lastError is set', async () => {
+      mockChromeAPI.runtime.lastError = { message: 'QUOTA_BYTES_PER_ITEM quota exceeded' };
+      await expect(storage.set({ key: 'value' })).rejects.toThrow('QUOTA_BYTES_PER_ITEM');
+    });
+
+    it('should reject remove when runtime.lastError is set', async () => {
+      mockChromeAPI.runtime.lastError = { message: 'Storage write failed' };
+      await expect(storage.remove('key')).rejects.toThrow('Storage write failed');
+    });
+
+    it('should reject get when runtime.lastError is set', async () => {
+      mockChromeAPI.runtime.lastError = { message: 'Storage read failed' };
+      await expect(storage.get('key')).rejects.toThrow('Storage read failed');
     });
   });
 });

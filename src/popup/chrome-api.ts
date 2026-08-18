@@ -135,20 +135,38 @@ export class StorageAPI {
   constructor(private chrome: ChromeAPI = defaultChromeAPI) {}
 
   get(keys: string | string[] | null): Promise<Record<string, unknown>> {
-    return new Promise((resolve) => {
-      this.chrome.storage.get(keys, (result) => resolve(result ?? {}));
+    return new Promise((resolve, reject) => {
+      this.chrome.storage.get(keys, (result) => {
+        if (this.chrome.runtime.lastError) {
+          reject(new Error(this.chrome.runtime.lastError.message));
+          return;
+        }
+        resolve(result ?? {});
+      });
     });
   }
 
   set(items: Record<string, unknown>): Promise<void> {
-    return new Promise((resolve) => {
-      this.chrome.storage.set(items, () => resolve());
+    return new Promise((resolve, reject) => {
+      this.chrome.storage.set(items, () => {
+        if (this.chrome.runtime.lastError) {
+          reject(new Error(this.chrome.runtime.lastError.message));
+          return;
+        }
+        resolve();
+      });
     });
   }
 
   remove(keys: string | string[]): Promise<void> {
-    return new Promise((resolve) => {
-      this.chrome.storage.remove(keys, () => resolve());
+    return new Promise((resolve, reject) => {
+      this.chrome.storage.remove(keys, () => {
+        if (this.chrome.runtime.lastError) {
+          reject(new Error(this.chrome.runtime.lastError.message));
+          return;
+        }
+        resolve();
+      });
     });
   }
 
