@@ -19,6 +19,10 @@ import {
   resolveSavedTableIds,
   mergePreferenceSources,
   isLegacyNumericIds,
+  isSavedTableRef,
+  toSavedTableRefs,
+  headingKey,
+  MAX_SAVED_HEADING_LENGTH,
   formatToCSV,
   calculateDataSize,
   formatFileSize,
@@ -694,6 +698,72 @@ describe('resolveSavedTableIds', () => {
     expect(resolved).toEqual(new Set(['fp-b', 'fp-a', 'fp-c']));
     expect(resolved.has('0')).toBe(false);
   });
+
+  const pageA = [
+    { id: 'fp-france-infobox', heading: 'Infobox' },
+    { id: 'fp-france-climate', heading: 'Climate' },
+    { id: 'fp-france-refs', heading: 'References' },
+  ];
+  const pageB = [
+    { id: 'fp-germany-infobox', heading: 'Infobox' },
+    { id: 'fp-germany-history', heading: 'History' },
+    { id: 'fp-germany-refs', heading: 'References' },
+  ];
+
+  it('prefers fingerprint when the same table is still on the page', () => {
+    const saved = toSavedTableRefs(new Set(['fp-france-infobox', 'fp-france-refs']), pageA);
+    expect(resolveSavedTableIds(saved, pageA)).toEqual(
+      new Set(['fp-france-infobox', 'fp-france-refs'])
+    );
+  });
+
+  it('falls back to a unique heading when fingerprints miss on another page', () => {
+    const saved = toSavedTableRefs(new Set(['fp-france-infobox', 'fp-france-refs']), pageA);
+    expect(resolveSavedTableIds(saved, pageB)).toEqual(
+      new Set(['fp-germany-infobox', 'fp-germany-refs'])
+    );
+  });
+
+  it('falls back to extract-order index when heading is not unique', () => {
+    const saved = [{ id: 'fp-old', heading: 'Untitled Table', index: 1 }];
+    const current = [
+      { id: 'fp-new-0', heading: 'Untitled Table' },
+      { id: 'fp-new-1', heading: 'Untitled Table' },
+      { id: 'fp-new-2', heading: 'Untitled Table' },
+    ];
+    expect(resolveSavedTableIds(saved, current)).toEqual(new Set(['fp-new-1']));
+  });
+
+  it('ignores a ref whose fingerprint, heading, and index all miss', () => {
+    const saved = [{ id: 'fp-gone', heading: 'Missing', index: 99 }];
+    expect(resolveSavedTableIds(saved, pageB).size).toBe(0);
+  });
+
+  it('does not treat a leftover object without index as a ref', () => {
+    expect(isSavedTableRef({ id: 'fp-a', heading: 'Infobox' })).toBe(false);
+    expect(resolveSavedTableIds([{ id: 'fp-a', heading: 'Infobox' } as never], pageA).size).toBe(0);
+  });
+});
+
+describe('toSavedTableRefs', () => {
+  it('records extract-order index and truncated heading for selected tables', () => {
+    const longHeading = 'H'.repeat(MAX_SAVED_HEADING_LENGTH + 40);
+    const tables = [
+      { id: 'fp-a', heading: 'Infobox' },
+      { id: 'fp-b', heading: longHeading },
+      { id: 'fp-c', heading: 'References' },
+    ];
+    const refs = toSavedTableRefs(new Set(['fp-b', 'fp-c']), tables);
+    expect(refs).toEqual([
+      { id: 'fp-b', heading: headingKey(longHeading), index: 1 },
+      { id: 'fp-c', heading: 'References', index: 2 },
+    ]);
+    expect(refs[0].heading).toHaveLength(MAX_SAVED_HEADING_LENGTH);
+  });
+
+  it('returns an empty array for select-none', () => {
+    expect(toSavedTableRefs(new Set(), [{ id: 'fp-a', heading: 'A' }])).toEqual([]);
+  });
 });
 
 describe('mergePreferenceSources', () => {
@@ -730,6 +800,33 @@ describe('mergePreferenceSources', () => {
   it('unions domain fingerprints with a matching empty pattern', () => {
     const merged = mergePreferenceSources(['fp-b'], { matched: true, ids: [] }, current);
     expect(merged).toEqual(new Set(['fp-b']));
+  });
+
+  it('applies a matching URL pattern onto another page via heading fallback', () => {
+    const pageB = [
+      { id: 'fp-germany-infobox', heading: 'Infobox' },
+      { id: 'fp-germany-history', heading: 'History' },
+      { id: 'fp-germany-refs', heading: 'References' },
+    ];
+    const savedRefs = [
+      { id: 'fp-france-infobox', heading: 'Infobox', index: 0 },
+      { id: 'fp-france-refs', heading: 'References', index: 2 },
+    ];
+    const prefs: PatternPreference[] = [{
+      id: 'p1',
+      pattern: 'https://en.wikipedia.org/wiki/*',
+      domain: 'en.wikipedia.org',
+      createdAt: 1,
+      tables: savedRefs,
+    }];
+    const match = matchPatternPreferences('https://en.wikipedia.org/wiki/Germany', prefs);
+    expect(match.matched).toBe(true);
+    const merged = mergePreferenceSources(
+      null,
+      { matched: match.matched, ids: match.tables },
+      pageB
+    );
+    expect(merged).toEqual(new Set(['fp-germany-infobox', 'fp-germany-refs']));
   });
 });
 

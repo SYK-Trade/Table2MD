@@ -183,8 +183,8 @@ Manual testing is still useful for visual verification, but automated tests are 
 **Storage Format:**
 - Key format: `prefs_${domain}` for table selections
 - Key format: `prefsEnabled_${domain}` for preference toggle
-- Values: Arrays of stable table **fingerprint strings** (legacy `number[]` indices still load via index→fingerprint mapping) or booleans
-- Domain prefs and matching URL-pattern prefs are resolved **separately**, then unioned. A mix of string fingerprints and legacy numeric indices in one load must not drop the numeric half (`mergePreferenceSources` / `resolveSavedTableIds`). Empty `prefs_${domain}` still means select-none; a matching URL pattern with `tables: []` also means select-none (it is not treated as “no pattern”). A no-table page must not persist an empty domain array.
+- Values: Arrays of `SavedTableRef` `{ id, heading, index }` (legacy `string[]` fingerprints and `number[]` indices still load) or booleans
+- Domain prefs and matching URL-pattern prefs are resolved **separately**, then unioned. A mix of refs, string fingerprints, and legacy numeric indices in one load must not drop any half (`mergePreferenceSources` / `resolveSavedTableIds`). Each ref tries fingerprint, then a unique heading, then extract-order index, so a URL pattern saved on one page still applies on another matching page. Empty `prefs_${domain}` still means select-none; a matching URL pattern with `tables: []` also means select-none (it is not treated as “no pattern”). A no-table page must not persist an empty domain array. Pattern prefs still load when the page has no hostname (`file://`).
 
 ## Testing Strategy
 

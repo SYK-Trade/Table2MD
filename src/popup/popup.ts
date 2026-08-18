@@ -18,8 +18,10 @@ import {
   calculateDataSize,
   formatFileSize,
   canPersistDomainSelection,
+  toSavedTableRefs,
   type UrlSegment,
   type PatternPreference,
+  type SavedTableId,
   type TableData
 } from './utils.js';
 
@@ -215,27 +217,29 @@ function removeSyncStorage(keys: string | string[]): Promise<void> {
 }
 
 /**
- * Saves preferences for a domain (stable fingerprint strings).
+ * Saves preferences for a domain (fingerprint + heading + extract-order index).
  * @param domain - The domain to save preferences for
  * @param selectedIds - Set of selected table fingerprints
  */
 async function savePreferences(domain: string, selectedIds: Set<string>): Promise<void> {
   if (!domain) return;
-  await setSyncStorage({ [STORAGE_KEYS.PREFS(domain)]: Array.from(selectedIds) });
+  await setSyncStorage({
+    [STORAGE_KEYS.PREFS(domain)]: toSavedTableRefs(selectedIds, extractedTables)
+  });
 }
 
 /**
  * Loads preferences for a domain.
  * @param domain - The domain to load preferences for
- * @returns Raw stored ids (string fingerprints or legacy numbers), or null
+ * @returns Raw stored ids (refs, fingerprints, or legacy numbers), or null
  */
-async function loadPreferences(domain: string): Promise<Array<string | number> | null> {
+async function loadPreferences(domain: string): Promise<SavedTableId[] | null> {
   if (!domain) return null;
 
   const key = STORAGE_KEYS.PREFS(domain);
   const result = await getSyncStorage(key);
   if (Object.prototype.hasOwnProperty.call(result, key)) {
-    return (result[key] as Array<string | number>) || [];
+    return (result[key] as SavedTableId[]) || [];
   }
   return null;
 }
@@ -253,13 +257,13 @@ async function clearPreferences(domain: string): Promise<void> {
  * Gets all domain preferences.
  * @returns Object mapping domains to their table ID arrays (fingerprints or legacy numbers)
  */
-async function getAllPreferences(): Promise<Record<string, Array<string | number>>> {
+async function getAllPreferences(): Promise<Record<string, SavedTableId[]>> {
   const result = await getSyncStorage(null);
-  const prefs: Record<string, Array<string | number>> = {};
+  const prefs: Record<string, SavedTableId[]> = {};
   Object.keys(result).forEach(key => {
     if (key.startsWith(STORAGE_KEYS.PREFS_PREFIX)) {
       const domain = key.replace(STORAGE_KEYS.PREFS_PREFIX, '');
-      prefs[domain] = result[key] as Array<string | number>;
+      prefs[domain] = result[key] as SavedTableId[];
     }
   });
   return prefs;
@@ -326,7 +330,7 @@ async function savePatternPreferences(pattern: string, domain: string, tableIds:
     pattern,
     domain,
     createdAt: existingIndex >= 0 ? allPrefs[existingIndex].createdAt : Date.now(),
-    tables: Array.from(tableIds)
+    tables: toSavedTableRefs(tableIds, extractedTables)
   };
 
   if (existingIndex >= 0) {
@@ -473,7 +477,7 @@ async function loadPreferencesList(): Promise<void> {
   const domainList = getElementById('domainPrefsList');
   const patternList = getElementById('patternPrefsList');
 
-  let domainPrefs: Record<string, Array<string | number>>;
+  let domainPrefs: Record<string, SavedTableId[]>;
   let patternPrefs: PatternPreference[];
   try {
     [domainPrefs, patternPrefs] = await Promise.all([
@@ -896,11 +900,17 @@ async function loadTableData(): Promise<{ tab: chrome.tabs.Tab; tables: TableDat
 async function loadSavedPreferences(
   domain: string,
   currentTables: TableData[] = extractedTables
-): Promise<{ savedPreferences: Set<string> | null; prefsEnabled: boolean }> {
-  if (!domain) return { savedPreferences: null, prefsEnabled: true };
+): Promise<{
+  savedPreferences: Set<string> | null;
+  prefsEnabled: boolean;
+  patternMatched: boolean;
+  patternIdCount: number;
+}> {
+  // Pattern prefs are global — still apply when the page has no hostname
+  // (file://, etc.). Domain prefs require a domain key.
   const [domainPrefs, prefsEnabled, patternPrefs] = await Promise.all([
-    loadPreferences(domain),
-    loadPrefsEnabled(domain),
+    domain ? loadPreferences(domain) : Promise.resolve(null),
+    domain ? loadPrefsEnabled(domain) : Promise.resolve(true),
     loadAllPatternPreferences()
   ]);
 
@@ -915,7 +925,12 @@ async function loadSavedPreferences(
     currentTables
   );
 
-  return { savedPreferences: mergedPreferences, prefsEnabled };
+  return {
+    savedPreferences: mergedPreferences,
+    prefsEnabled,
+    patternMatched: patternMatch.matched,
+    patternIdCount: patternMatch.tables.size
+  };
 }
 
 /**
@@ -1105,7 +1120,23 @@ async function extractTables(): Promise<void> {
 
     let savedPreferences: Set<string> | null = null;
     try {
-      ({ savedPreferences } = await loadSavedPreferences(currentDomain, tables));
+      const loaded = await loadSavedPreferences(currentDomain, tables);
+      savedPreferences = loaded.savedPreferences;
+      // Pattern matched the URL but no current table could be resolved
+      // (stale fingerprints from another page, or the layout changed).
+      if (
+        loaded.patternMatched &&
+        loaded.patternIdCount > 0 &&
+        loaded.savedPreferences !== null &&
+        loaded.savedPreferences.size === 0 &&
+        tables.length > 0
+      ) {
+        showNotification(
+          'A saved URL pattern matches this page, but the tables have changed. Select the tables you want and save the pattern again.',
+          'warning',
+          5000
+        );
+      }
     } catch (error) {
       const message = (error as Error).message || 'Could not load preferences.';
       showNotification(`Could not load preferences: ${message}`, 'warning');

@@ -534,15 +534,66 @@ export const CONFIG = {
 
 /**
  * Pattern preference structure.
- * `tables` holds stable fingerprints (strings). Legacy number[] may still be
- * present in storage until resaved.
+ * `tables` holds SavedTableRef objects (fingerprint + heading + extract-order
+ * index). Legacy string[] fingerprints and number[] indices still load.
  */
 export interface PatternPreference {
   id: string;
   pattern: string;
   domain: string;
   createdAt: number;
-  tables: string[] | number[];
+  tables: SavedTableId[];
+}
+
+/**
+ * One selected table as stored in domain / URL-pattern prefs.
+ * Fingerprints identify the same table content; heading and index are
+ * fallbacks so a pattern still applies on other matching pages.
+ */
+export interface SavedTableRef {
+  id: string;
+  heading: string;
+  index: number;
+}
+
+export type SavedTableId = string | number | SavedTableRef;
+
+/** Headings stored with prefs are truncated so sync quota stays small. */
+export const MAX_SAVED_HEADING_LENGTH = 200;
+
+export function isSavedTableRef(value: unknown): value is SavedTableRef {
+  if (typeof value !== 'object' || value === null) return false;
+  const rec = value as Record<string, unknown>;
+  return (
+    typeof rec.id === 'string' &&
+    typeof rec.heading === 'string' &&
+    typeof rec.index === 'number' &&
+    Number.isInteger(rec.index)
+  );
+}
+
+export function headingKey(heading: string): string {
+  return heading.slice(0, MAX_SAVED_HEADING_LENGTH);
+}
+
+/**
+ * Builds persistable table refs from the current extract and selection.
+ * Index is extract order so it can be used as a last-resort fallback.
+ */
+export function toSavedTableRefs(
+  selectedIds: Set<string>,
+  currentTables: Array<{ id: string; heading: string }>
+): SavedTableRef[] {
+  const refs: SavedTableRef[] = [];
+  currentTables.forEach((table, index) => {
+    if (!selectedIds.has(table.id)) return;
+    refs.push({
+      id: table.id,
+      heading: headingKey(table.heading),
+      index
+    });
+  });
+  return refs;
 }
 
 /**
@@ -558,28 +609,62 @@ export function isLegacyNumericIds(ids: unknown[]): ids is number[] {
 /**
  * Maps saved preference ids onto current table fingerprints.
  * Numeric values are legacy extract-order indices; strings are fingerprints.
- * Mixed arrays (domain fingerprints + pattern indices after a partial
- * upgrade) resolve both sides — numbers are never stringified to `"0"`.
+ * SavedTableRef tries fingerprint, then a unique heading, then index — so a
+ * URL pattern saved on one page still selects the same tables on another
+ * matching page whose content (and therefore fingerprints) differ.
+ * Mixed arrays resolve every side — numbers are never stringified to `"0"`.
  */
 export function resolveSavedTableIds(
-  saved: Array<string | number> | null | undefined,
-  currentTables: Array<{ id: string }>
+  saved: Array<SavedTableId> | null | undefined,
+  currentTables: Array<{ id: string; heading?: string }>
 ): Set<string> {
   const resolved = new Set<string>();
   if (!saved || saved.length === 0) return resolved;
 
   const currentIds = new Set(currentTables.map(t => t.id));
+  const headingToIndexes = new Map<string, number[]>();
+  currentTables.forEach((table, index) => {
+    const key = headingKey(table.heading ?? '');
+    if (!key) return;
+    const list = headingToIndexes.get(key);
+    if (list) {
+      list.push(index);
+    } else {
+      headingToIndexes.set(key, [index]);
+    }
+  });
+
+  const claim = (index: number): void => {
+    if (index >= 0 && index < currentTables.length) {
+      resolved.add(currentTables[index].id);
+    }
+  };
 
   for (const id of saved) {
     if (typeof id === 'number' && Number.isInteger(id)) {
-      if (id >= 0 && id < currentTables.length) {
-        resolved.add(currentTables[id].id);
+      claim(id);
+      continue;
+    }
+    if (typeof id === 'string') {
+      if (id.length > 0 && currentIds.has(id)) {
+        resolved.add(id);
       }
       continue;
     }
-    if (typeof id === 'string' && id.length > 0 && currentIds.has(id)) {
-      resolved.add(id);
+    if (!isSavedTableRef(id)) continue;
+
+    if (id.id && currentIds.has(id.id)) {
+      resolved.add(id.id);
+      continue;
     }
+
+    const headingHits = id.heading ? headingToIndexes.get(headingKey(id.heading)) : undefined;
+    if (headingHits && headingHits.length === 1) {
+      claim(headingHits[0]);
+      continue;
+    }
+
+    claim(id.index);
   }
   return resolved;
 }
@@ -591,7 +676,7 @@ export function resolveSavedTableIds(
  */
 export interface PatternPreferenceMatch {
   matched: boolean;
-  tables: Set<string | number>;
+  tables: Set<SavedTableId>;
 }
 
 /**
@@ -601,9 +686,9 @@ export interface PatternPreferenceMatch {
  * A matching pattern with `tables: []` is select-none, not "no pattern."
  */
 export function mergePreferenceSources(
-  domainPrefs: Array<string | number> | null,
-  patternSource: { matched: boolean; ids: Iterable<string | number> },
-  currentTables: Array<{ id: string }>
+  domainPrefs: Array<SavedTableId> | null,
+  patternSource: { matched: boolean; ids: Iterable<SavedTableId> },
+  currentTables: Array<{ id: string; heading?: string }>
 ): Set<string> | null {
   const patternList = Array.from(patternSource.ids);
   if (domainPrefs === null && !patternSource.matched) {
@@ -628,7 +713,7 @@ export function matchPatternPreferences(
   url: string,
   patternPrefs: PatternPreference[]
 ): PatternPreferenceMatch {
-  const tables = new Set<string | number>();
+  const tables = new Set<SavedTableId>();
   let matched = false;
   for (const pref of patternPrefs) {
     if (urlMatchesPattern(url, pref.pattern)) {
@@ -649,6 +734,6 @@ export function matchPatternPreferences(
 export function getMatchingPatternTables(
   url: string,
   patternPrefs: PatternPreference[]
-): Set<string | number> {
+): Set<SavedTableId> {
   return matchPatternPreferences(url, patternPrefs).tables;
 }

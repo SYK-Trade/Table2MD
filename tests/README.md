@@ -90,7 +90,8 @@ npm run test:integration
 
 Production storage uses `chrome.storage.sync`. Test setup mocks both `storage.local` and `storage.sync`.
 Domain vs URL-pattern ids are resolved separately then unioned (`mergePreferenceSources`);
-mixed fingerprint + legacy index arrays are covered in `popup.utils.test.ts`.
+mixed fingerprint + legacy index arrays, and SavedTableRef heading/index fallback
+across matching pages, are covered in `popup.utils.test.ts`.
 
 ## Test Coverage Goals
 

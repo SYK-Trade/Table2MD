@@ -295,20 +295,69 @@ ${bodyRows.join("\n")}`;
     FLASH_TIMEOUT: 1e3,
     MAX_FILENAME_LENGTH: 200
   };
+  var MAX_SAVED_HEADING_LENGTH = 200;
+  function isSavedTableRef(value) {
+    if (typeof value !== "object" || value === null) return false;
+    const rec = value;
+    return typeof rec.id === "string" && typeof rec.heading === "string" && typeof rec.index === "number" && Number.isInteger(rec.index);
+  }
+  function headingKey(heading) {
+    return heading.slice(0, MAX_SAVED_HEADING_LENGTH);
+  }
+  function toSavedTableRefs(selectedIds, currentTables) {
+    const refs = [];
+    currentTables.forEach((table, index) => {
+      if (!selectedIds.has(table.id)) return;
+      refs.push({
+        id: table.id,
+        heading: headingKey(table.heading),
+        index
+      });
+    });
+    return refs;
+  }
   function resolveSavedTableIds(saved, currentTables) {
     const resolved = /* @__PURE__ */ new Set();
     if (!saved || saved.length === 0) return resolved;
     const currentIds = new Set(currentTables.map((t) => t.id));
+    const headingToIndexes = /* @__PURE__ */ new Map();
+    currentTables.forEach((table, index) => {
+      const key = headingKey(table.heading ?? "");
+      if (!key) return;
+      const list = headingToIndexes.get(key);
+      if (list) {
+        list.push(index);
+      } else {
+        headingToIndexes.set(key, [index]);
+      }
+    });
+    const claim = (index) => {
+      if (index >= 0 && index < currentTables.length) {
+        resolved.add(currentTables[index].id);
+      }
+    };
     for (const id of saved) {
       if (typeof id === "number" && Number.isInteger(id)) {
-        if (id >= 0 && id < currentTables.length) {
-          resolved.add(currentTables[id].id);
+        claim(id);
+        continue;
+      }
+      if (typeof id === "string") {
+        if (id.length > 0 && currentIds.has(id)) {
+          resolved.add(id);
         }
         continue;
       }
-      if (typeof id === "string" && id.length > 0 && currentIds.has(id)) {
-        resolved.add(id);
+      if (!isSavedTableRef(id)) continue;
+      if (id.id && currentIds.has(id.id)) {
+        resolved.add(id.id);
+        continue;
       }
+      const headingHits = id.heading ? headingToIndexes.get(headingKey(id.heading)) : void 0;
+      if (headingHits && headingHits.length === 1) {
+        claim(headingHits[0]);
+        continue;
+      }
+      claim(id.index);
     }
     return resolved;
   }
@@ -461,7 +510,9 @@ ${bodyRows.join("\n")}`;
   }
   async function savePreferences(domain, selectedIds) {
     if (!domain) return;
-    await setSyncStorage({ [STORAGE_KEYS.PREFS(domain)]: Array.from(selectedIds) });
+    await setSyncStorage({
+      [STORAGE_KEYS.PREFS(domain)]: toSavedTableRefs(selectedIds, extractedTables)
+    });
   }
   async function loadPreferences(domain) {
     if (!domain) return null;
@@ -517,7 +568,7 @@ ${bodyRows.join("\n")}`;
       pattern,
       domain,
       createdAt: existingIndex >= 0 ? allPrefs[existingIndex].createdAt : Date.now(),
-      tables: Array.from(tableIds)
+      tables: toSavedTableRefs(tableIds, extractedTables)
     };
     if (existingIndex >= 0) {
       allPrefs[existingIndex] = prefData;
@@ -909,10 +960,9 @@ ${bodyRows.join("\n")}`;
     return { tab, tables: response.tables || [] };
   }
   async function loadSavedPreferences(domain, currentTables = extractedTables) {
-    if (!domain) return { savedPreferences: null, prefsEnabled: true };
     const [domainPrefs, prefsEnabled, patternPrefs] = await Promise.all([
-      loadPreferences(domain),
-      loadPrefsEnabled(domain),
+      domain ? loadPreferences(domain) : Promise.resolve(null),
+      domain ? loadPrefsEnabled(domain) : Promise.resolve(true),
       loadAllPatternPreferences()
     ]);
     const patternMatch = matchPatternPreferences(currentTabUrl, patternPrefs);
@@ -921,7 +971,12 @@ ${bodyRows.join("\n")}`;
       { matched: patternMatch.matched, ids: patternMatch.tables },
       currentTables
     );
-    return { savedPreferences: mergedPreferences, prefsEnabled };
+    return {
+      savedPreferences: mergedPreferences,
+      prefsEnabled,
+      patternMatched: patternMatch.matched,
+      patternIdCount: patternMatch.tables.size
+    };
   }
   function createTablePreviewElement(table, tabId, savedPreferences) {
     const tableDiv = document.createElement("div");
@@ -1059,7 +1114,15 @@ ${bodyRows.join("\n")}`;
       saveDomainBtn.disabled = false;
       let savedPreferences = null;
       try {
-        ({ savedPreferences } = await loadSavedPreferences(currentDomain, tables));
+        const loaded = await loadSavedPreferences(currentDomain, tables);
+        savedPreferences = loaded.savedPreferences;
+        if (loaded.patternMatched && loaded.patternIdCount > 0 && loaded.savedPreferences !== null && loaded.savedPreferences.size === 0 && tables.length > 0) {
+          showNotification(
+            "A saved URL pattern matches this page, but the tables have changed. Select the tables you want and save the pattern again.",
+            "warning",
+            5e3
+          );
+        }
       } catch (error) {
         const message = error.message || "Could not load preferences.";
         showNotification(`Could not load preferences: ${message}`, "warning");
