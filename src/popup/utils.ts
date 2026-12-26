@@ -520,7 +520,9 @@ export const STORAGE_KEYS = {
   PREFS_ENABLED: (domain: string) => `prefsEnabled_${domain}`,
   PREFS_PREFIX: 'prefs_',
   PREFS_ENABLED_PREFIX: 'prefsEnabled_',
-  PATTERN_PREFS: 'patternPrefs'
+  PATTERN_PREFS: 'patternPrefs',
+  EXPORT_FORMAT: 'exportFormat',
+  HEADER_MODE: 'headerMode'
 } as const;
 
 /**

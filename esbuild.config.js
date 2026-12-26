@@ -34,6 +34,7 @@ async function build() {
         outfile: config.outfile,
         target: 'es2020',
         format: 'iife',
+        minify: true,
         sourcemap: true,
         define: config.define,
         logLevel: 'info',

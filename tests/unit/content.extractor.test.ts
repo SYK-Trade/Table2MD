@@ -11,6 +11,7 @@ import {
   findClosestHeading,
   extractTableData,
   extractTablesFromDocument,
+  extractTablesFromDocumentWithMap,
   resolveTableHeading,
   detectFirstRowIsHeader,
   countHeaderRows,
@@ -1083,6 +1084,9 @@ describe('extractTablesFromDocument', () => {
 
     const frameEl = doc.querySelector('table') as HTMLTableElement;
     expect(doc.getElementById('table2md-flash-styles')).not.toBeNull();
+    if (doc.defaultView) {
+      doc.defaultView.scrollTo = vi.fn();
+    }
     frameEl.scrollIntoView = vi.fn();
     flashTable(frameEl);
     expect(frameEl.classList.contains('table2md-flash')).toBe(true);
@@ -1306,8 +1310,11 @@ describe('flashTable', () => {
   beforeEach(() => {
     document.body.innerHTML = '<table><tr><td>Cell</td></tr></table>';
     injectFlashStyles();
-    // Mock scrollIntoView since JSDOM doesn't implement it
+    // Mock scroll APIs since JSDOM doesn't implement them
+    window.scrollTo = vi.fn();
     HTMLElement.prototype.scrollIntoView = vi.fn();
+    Object.defineProperty(window, 'innerHeight', { value: 800, configurable: true });
+    Object.defineProperty(window, 'scrollY', { value: 500, configurable: true });
   });
 
   it('should add flash class to table', () => {
@@ -1323,10 +1330,81 @@ describe('flashTable', () => {
     expect(table.classList.contains('table2md-flash')).toBe(true);
   });
 
-  it('should scroll table into view', () => {
+  it('should scroll table top to the start of the 2nd viewport quarter (25% offset)', () => {
     const table = document.querySelector('table') as HTMLTableElement;
+    vi.spyOn(table, 'getBoundingClientRect').mockReturnValue({
+      top: 1200,
+      bottom: 1600,
+      left: 0,
+      right: 500,
+      width: 500,
+      height: 400,
+      x: 0,
+      y: 1200,
+      toJSON: () => ({})
+    });
     flashTable(table);
-    expect(table.scrollIntoView).toHaveBeenCalledWith({ behavior: 'smooth', block: 'center' });
+    // 500 (scrollY) + 1200 (rect.top) - 200 (25% of 800) = 1500
+    expect(window.scrollTo).toHaveBeenCalledWith({ top: 1500, behavior: 'smooth' });
+  });
+
+  it('should clamp scroll target to 0 when table is near top of page', () => {
+    Object.defineProperty(window, 'scrollY', { value: 0, configurable: true });
+    const table = document.querySelector('table') as HTMLTableElement;
+    vi.spyOn(table, 'getBoundingClientRect').mockReturnValue({
+      top: 80,
+      bottom: 300,
+      left: 0,
+      right: 500,
+      width: 500,
+      height: 220,
+      x: 0,
+      y: 80,
+      toJSON: () => ({})
+    });
+    flashTable(table);
+    expect(window.scrollTo).toHaveBeenCalledWith({ top: 0, behavior: 'smooth' });
+  });
+
+  it('should scroll the nearest vertically scrollable container to 25% height', () => {
+    document.body.innerHTML = `
+      <div id="scroller" style="overflow-y: auto;">
+        <table id="inner"><tr><td>Cell</td></tr></table>
+      </div>
+    `;
+    const scroller = document.getElementById('scroller') as HTMLElement;
+    const table = document.getElementById('inner') as HTMLTableElement;
+    Object.defineProperty(scroller, 'scrollHeight', { value: 1200, configurable: true });
+    Object.defineProperty(scroller, 'clientHeight', { value: 400, configurable: true });
+    Object.defineProperty(scroller, 'scrollTop', { value: 100, configurable: true });
+    scroller.scrollTo = vi.fn();
+    vi.spyOn(scroller, 'getBoundingClientRect').mockReturnValue({
+      top: 50,
+      bottom: 450,
+      left: 0,
+      right: 600,
+      width: 600,
+      height: 400,
+      x: 0,
+      y: 50,
+      toJSON: () => ({})
+    });
+    vi.spyOn(table, 'getBoundingClientRect').mockReturnValue({
+      top: 650,
+      bottom: 850,
+      left: 0,
+      right: 500,
+      width: 500,
+      height: 200,
+      x: 0,
+      y: 650,
+      toJSON: () => ({})
+    });
+
+    flashTable(table);
+    // 100 (scrollTop) + (650 - 50) - 100 (25% of 400) = 600
+    expect(scroller.scrollTo).toHaveBeenCalledWith({ top: 600, behavior: 'smooth' });
+    expect(window.scrollTo).not.toHaveBeenCalled();
   });
 });
 
@@ -2018,6 +2096,84 @@ describe('complex layout & Forex Factory generalized fixes', () => {
         'Previous'
       ]);
     }, 20000);
+  });
+
+  describe('zero-risk optimization guardrails', () => {
+    it('preserves role="img" aria-label on zero-child td cells', () => {
+      document.body.innerHTML = `
+        <table>
+          <thead><tr><th>Status</th><th>Item</th></tr></thead>
+          <tbody><tr><td role="img" aria-label="Verified"></td><td>A</td></tr></tbody>
+        </table>
+      `;
+      const table = document.querySelector('table') as HTMLTableElement;
+      expect(extractTableData(table)).toEqual([
+        ['Status', 'Item'],
+        ['Verified', 'A']
+      ]);
+    });
+
+    it('uses checkVisibility() === true fast path and falls back on false for display:contents', () => {
+      document.body.innerHTML = `
+        <table>
+          <tr>
+            <td id="vis">Visible</td>
+            <td id="contents" style="display: contents">Contents</td>
+            <td id="hidden" style="display: none">Hidden</td>
+          </tr>
+        </table>
+      `;
+      const visCell = document.getElementById('vis') as HTMLElement;
+      const contentsCell = document.getElementById('contents') as HTMLElement;
+      const hiddenCell = document.getElementById('hidden') as HTMLElement;
+
+      const visFn = vi.fn().mockReturnValue(true);
+      const contentsFn = vi.fn().mockReturnValue(false);
+      const hiddenFn = vi.fn().mockReturnValue(false);
+
+      Object.defineProperty(visCell, 'checkVisibility', { value: visFn, configurable: true });
+      Object.defineProperty(contentsCell, 'checkVisibility', { value: contentsFn, configurable: true });
+      Object.defineProperty(hiddenCell, 'checkVisibility', { value: hiddenFn, configurable: true });
+
+      const styleSpy = vi.spyOn(window, 'getComputedStyle');
+      try {
+        const table = document.querySelector('table') as HTMLTableElement;
+        expect(extractTableData(table)).toEqual([['Visible', 'Contents']]);
+        expect(visFn).toHaveBeenCalled();
+        expect(contentsFn).toHaveBeenCalled();
+        expect(styleSpy).not.toHaveBeenCalledWith(visCell);
+      } finally {
+        styleSpy.mockRestore();
+      }
+    });
+
+    it('handles nested tables and inline spans inside links in non-cloning isPureLinkRowTable', () => {
+      document.body.innerHTML = `
+        <table id="nav">
+          <tr><td><a href="/a"><span>Home</span></a></td><td><a href="/b">Docs</a></td></tr>
+        </table>
+        <table id="mixed">
+          <tr><td>Label</td><td><a href="/b">Docs</a></td></tr>
+        </table>
+        <table id="wrapper">
+          <tr><td><table><tr><td><a href="/x">Link</a></td></tr></table></td><td><table><tr><td>1</td></tr></table></td></tr>
+        </table>
+      `;
+      expect(isPureLinkRowTable(document.getElementById('nav') as HTMLTableElement)).toBe(true);
+      expect(isPureLinkRowTable(document.getElementById('mixed') as HTMLTableElement)).toBe(false);
+      expect(isPureLinkRowTable(document.getElementById('wrapper') as HTMLTableElement)).toBe(false);
+    });
+
+    it('returns matching tableMap and skips role=presentation early in extractTablesFromDocumentWithMap', () => {
+      document.body.innerHTML = `
+        <table role="presentation" id="layout"><tr><td>A</td><td>B</td></tr></table>
+        <table id="real"><tr><th>Col</th><th>Val</th></tr><tr><td>X</td><td>1</td></tr></table>
+      `;
+      const { tables, tableMap } = extractTablesFromDocumentWithMap(document);
+      expect(tables).toHaveLength(1);
+      expect(tableMap.size).toBe(1);
+      expect(tableMap.get(tables[0].id)).toBe(document.getElementById('real'));
+    });
   });
 
   describe('empty-text icon column inference', () => {

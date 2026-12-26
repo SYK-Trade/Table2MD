@@ -4,10 +4,8 @@
  */
 
 import {
-  extractTablesFromDocument,
-  collectTablesFromDocument,
+  extractTablesFromDocumentWithMap,
   getTableByFingerprint,
-  injectFlashStyles,
   flashTable as flashTableElement,
   unflashTable as unflashTableElement,
   clearAllHighlights,
@@ -57,16 +55,7 @@ if (!(NS + 'lastFlashedTableId' in window)) {
  * Caches fingerprint → element map for highlight lookups.
  */
 function extractTables(options?: ExtractOptions): ExtractedTable[] {
-  const tables = extractTablesFromDocument(document, options);
-  const tableMap = new Map<string, HTMLTableElement>();
-
-  // Build map from elements marked during extract (main doc + same-origin iframes)
-  for (const { table } of collectTablesFromDocument()) {
-    const id = table.dataset.table2mdId || table.dataset.tableId;
-    if (id) {
-      tableMap.set(id, table);
-    }
-  }
+  const { tables, tableMap } = extractTablesFromDocumentWithMap(document, options);
 
   window[NS + 'tableMap'] = tableMap;
   window[NS + 'cachedTables'] = Array.from(tableMap.values());
@@ -150,9 +139,6 @@ function clearAllHighlightsFromCache(): void {
   clearAllHighlights(cached);
 }
 
-// Inject flash styles on load
-injectFlashStyles();
-
 /**
  * Message handler for content script communication.
  * Re-injection (ping timeout) must replace the previous listener so extract
@@ -187,6 +173,8 @@ function handleContentMessage(
 
   if (request.action === 'clearAllHighlights') {
     clearAllHighlightsFromCache();
+    sendResponse({ status: 'ok' });
+    return true;
   }
 
   // Keep the message channel open in case of async responses

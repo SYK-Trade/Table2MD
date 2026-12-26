@@ -283,13 +283,27 @@ function isHiddenElement(el: Element, cache?: WeakMap<Element, boolean>): boolea
         const view = el.ownerDocument?.defaultView;
         if (view && el.isConnected) {
           try {
-            const computed = view.getComputedStyle(el);
+            // Fast path: trust checkVisibility() === true as definitely visible;
+            // fall back to getComputedStyle on false so display:contents is preserved.
+            const maybeCheckVisibility = (
+              el as Element & {
+                checkVisibility?: (opts?: { visibilityProperty?: boolean }) => boolean;
+              }
+            ).checkVisibility;
             if (
-              computed.display === 'none' ||
-              computed.visibility === 'hidden' ||
-              computed.visibility === 'collapse'
+              typeof maybeCheckVisibility === 'function' &&
+              maybeCheckVisibility.call(el, { visibilityProperty: true }) === true
             ) {
-              hidden = true;
+              hidden = false;
+            } else {
+              const computed = view.getComputedStyle(el);
+              if (
+                computed.display === 'none' ||
+                computed.visibility === 'hidden' ||
+                computed.visibility === 'collapse'
+              ) {
+                hidden = true;
+              }
             }
           } catch {
             // getComputedStyle can throw on some detached / foreign documents
@@ -397,9 +411,11 @@ function getCellText(
   if (!includeHidden && ctx?.cellText.has(cell)) {
     return ctx.cellText.get(cell) ?? '';
   }
-  const text = normalizeText(
-    collectVisibleCellText(cell, ctx?.selfHidden, includeHidden)
-  );
+  const text =
+    cell.children.length === 0 &&
+    (cell.getAttribute('role') || '').toLowerCase().trim() !== 'img'
+      ? normalizeText(cell.textContent)
+      : normalizeText(collectVisibleCellText(cell, ctx?.selfHidden, includeHidden));
   if (!includeHidden) {
     ctx?.cellText.set(cell, text);
   }
@@ -1254,20 +1270,35 @@ export function isPureLinkRowTable(
   if (cells.length < 2) return false;
 
   let anyLinkText = false;
-  for (const cell of cells) {
-    const clone = cell.cloneNode(true) as HTMLElement;
-    clone.querySelectorAll('table').forEach(nested => nested.remove());
-    // Inspect links only outside nested tables so wrapper tables holding linked data tables are not misclassified as nav chrome
-    if (!anyLinkText) {
-      const anchors = clone.querySelectorAll('a');
-      if (Array.from(anchors).some(a => normalizeText(a.textContent))) {
-        anyLinkText = true;
+  let hasNonLinkText = false;
+
+  // Walk DOM directly without cloning cells; skip nested tables to match wrapper-table behavior
+  const walk = (node: Node, insideAnchor: boolean): void => {
+    if (hasNonLinkText) return;
+    if (node.nodeType === Node.TEXT_NODE) {
+      if (normalizeText(node.textContent)) {
+        if (insideAnchor) {
+          anyLinkText = true;
+        } else {
+          hasNonLinkText = true;
+        }
       }
+      return;
     }
-    // Strip anchors and see if any non-link text remains
-    clone.querySelectorAll('a').forEach(a => a.remove());
-    const leftover = normalizeText(clone.textContent);
-    if (leftover) return false;
+    if (node.nodeType !== Node.ELEMENT_NODE) return;
+
+    const tag = (node as Element).tagName.toUpperCase();
+    if (tag === 'TABLE') return;
+    const nextInsideAnchor = insideAnchor || tag === 'A';
+    for (const child of Array.from(node.childNodes)) {
+      walk(child, nextInsideAnchor);
+      if (hasNonLinkText) return;
+    }
+  };
+
+  for (const cell of cells) {
+    walk(cell, false);
+    if (hasNonLinkText) return false;
   }
 
   return anyLinkText;
@@ -1289,7 +1320,8 @@ export function isAllEmptyGrid(tableData: string[][]): boolean {
 export function shouldIncludeTable(
   table: HTMLTableElement,
   tableData: string[][],
-  options?: ExtractOptions
+  options?: ExtractOptions,
+  ctx?: ExtractContext
 ): boolean {
   const role = (table.getAttribute('role') || '').toLowerCase().trim();
   if (role === 'presentation' || role === 'none') {
@@ -1304,7 +1336,7 @@ export function shouldIncludeTable(
   }
 
   // Single-row pure-link nav (footer/header chrome without role=presentation)
-  if (isPureLinkRowTable(table, options)) {
+  if (isPureLinkRowTable(table, options, ctx)) {
     return false;
   }
 
@@ -1524,6 +1556,8 @@ export function tryStitchSplitPaneTable(
   consumed: HTMLTableElement[];
 } | null {
   if (options?.stitchSplitTables === false) return null;
+  // Fast exit: non-wrapper tables never hold nested tables
+  if (!outerTable.querySelector('table')) return null;
 
   const includeHidden = options?.includeHidden ?? false;
   const localCtx = ctx ?? createExtractContext();
@@ -1626,29 +1660,23 @@ export function tryStitchSplitPaneTable(
 }
 
 /**
- * Extracts all tables from the document (and same-origin iframes) with headings.
+ * Extracts all tables from the document (and same-origin iframes) along with
+ * the fingerprint -> HTMLTableElement map built in the same pass.
  * Skips hidden tables/rows/cells by default (`options.includeHidden` overrides).
- * Assigns stable content fingerprints as ids (collision-disambiguated per page).
- * @returns Array of extracted table objects with metadata
+ * Injects flash styles after extraction so style trees are not invalidated
+ * before computed-style checks run.
  */
-export function extractTablesFromDocument(
+export function extractTablesFromDocumentWithMap(
   root: Document = document,
   options?: ExtractOptions
-): ExtractedTable[] {
+): { tables: ExtractedTable[]; tableMap: Map<string, HTMLTableElement> } {
   const includeHidden = options?.includeHidden ?? false;
   const tables: ExtractedTable[] = [];
+  const tableMap = new Map<string, HTMLTableElement>();
   const collected = collectTablesFromDocument(root);
   const ctx = createExtractContext();
   const consumedTables = new Set<HTMLTableElement>();
-
-  const seenDocs = new Set<Document>();
-  for (const { table } of collected) {
-    const owner = table.ownerDocument;
-    if (owner && !seenDocs.has(owner)) {
-      seenDocs.add(owner);
-      injectFlashStyles(owner);
-    }
-  }
+  const styleDocs = new Set<Document>();
 
   // Per-document heading caches (main + each iframe)
   const headingCacheByDoc = new WeakMap<Document, Element[]>();
@@ -1665,6 +1693,12 @@ export function extractTablesFromDocument(
 
   for (const { table, framePath } of collected) {
     if (consumedTables.has(table)) {
+      clearTableMarker(table);
+      continue;
+    }
+
+    const role = (table.getAttribute('role') || '').toLowerCase().trim();
+    if (role === 'presentation' || role === 'none') {
       clearTableMarker(table);
       continue;
     }
@@ -1693,7 +1727,7 @@ export function extractTablesFromDocument(
       firstRowIsHeader = detectFirstRowIsHeader(table, options, ctx);
     }
 
-    if (!shouldIncludeTable(table, tableData, options)) {
+    if (!shouldIncludeTable(table, tableData, options, ctx)) {
       clearTableMarker(table);
       continue;
     }
@@ -1703,6 +1737,7 @@ export function extractTablesFromDocument(
     }
 
     const ownerDoc = table.ownerDocument || root;
+    styleDocs.add(ownerDoc);
     const headings = getHeadings(ownerDoc);
     const heading = resolveTableHeadingInDocument(table, headings, ownerDoc, options, ctx);
 
@@ -1721,6 +1756,7 @@ export function extractTablesFromDocument(
     usedFingerprints.add(fingerprint);
 
     table.dataset.table2mdId = fingerprint;
+    tableMap.set(fingerprint, table);
 
     const entry: ExtractedTable = {
       id: fingerprint,
@@ -1734,7 +1770,25 @@ export function extractTablesFromDocument(
     tables.push(entry);
   }
 
-  return tables;
+  // Inject flash styles after extraction so DOM mutations never force extra style recalculations
+  for (const doc of styleDocs) {
+    injectFlashStyles(doc);
+  }
+
+  return { tables, tableMap };
+}
+
+/**
+ * Extracts all tables from the document (and same-origin iframes) with headings.
+ * Skips hidden tables/rows/cells by default (`options.includeHidden` overrides).
+ * Assigns stable content fingerprints as ids (collision-disambiguated per page).
+ * @returns Array of extracted table objects with metadata
+ */
+export function extractTablesFromDocument(
+  root: Document = document,
+  options?: ExtractOptions
+): ExtractedTable[] {
+  return extractTablesFromDocumentWithMap(root, options).tables;
 }
 
 /**
@@ -1770,6 +1824,48 @@ export function injectFlashStyles(doc: Document = document): void {
 }
 
 /**
+ * Scrolls the table so its top edge sits at 25% of the viewport/container height
+ * (start of the 2nd quarter), clearing typical sticky headers while keeping most
+ * of the table visible.
+ */
+function scrollTableToQuarterOffset(table: HTMLTableElement): void {
+  const doc = table.ownerDocument;
+  const win = doc?.defaultView;
+  if (!doc || !win) return;
+
+  const rect = table.getBoundingClientRect();
+
+  // Prefer the nearest vertically scrollable container if the table lives inside one
+  let parent: HTMLElement | null = table.parentElement;
+  while (parent && parent !== doc.body && parent !== doc.documentElement) {
+    if (parent.scrollHeight > parent.clientHeight) {
+      const overflowY = win.getComputedStyle(parent).overflowY;
+      if (
+        (overflowY === 'auto' || overflowY === 'scroll' || overflowY === 'overlay') &&
+        typeof parent.scrollTo === 'function'
+      ) {
+        const parentRect = parent.getBoundingClientRect();
+        const targetTop = Math.max(
+          0,
+          parent.scrollTop + (rect.top - parentRect.top) - parent.clientHeight * 0.25
+        );
+        parent.scrollTo({ top: targetTop, behavior: 'smooth' });
+        return;
+      }
+    }
+    parent = parent.parentElement;
+  }
+
+  if (typeof win.scrollTo === 'function') {
+    const targetTop = Math.max(0, win.scrollY + rect.top - win.innerHeight * 0.25);
+    win.scrollTo({ top: targetTop, behavior: 'smooth' });
+    return;
+  }
+
+  table.scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
+/**
  * Applies a flash animation to a table element.
  * @param table - The table element to flash
  */
@@ -1779,7 +1875,7 @@ export function flashTable(table: HTMLTableElement): void {
   // Trigger reflow to restart animation
   void table.offsetWidth;
   table.classList.add('table2md-flash');
-  table.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  scrollTableToQuarterOffset(table);
 }
 
 /**

@@ -49,7 +49,14 @@ let pageTitle = '';
 let selectedTables = new Set<string>();
 let currentDomain = '';
 let currentTabUrl = '';
+let exportFormat: DownloadFormat = 'markdown';
 let headerMode: HeaderMode = 'auto';
+
+const EXPORT_FORMAT_META: Record<DownloadFormat, { ext: string; label: string; canCopy: boolean }> = {
+  markdown: { ext: '.md', label: 'Markdown', canCopy: true },
+  csv: { ext: '.csv', label: 'CSV', canCopy: true },
+  xlsx: { ext: '.xlsx', label: 'Excel', canCopy: false }
+};
 
 // Highlight failure tracking for error visibility
 let consecutiveHighlightFailures = 0;
@@ -741,65 +748,76 @@ async function copyToClipboard(format: CopyFormat): Promise<void> {
 }
 
 /**
- * Toggles the copy dropdown menu visibility.
+ * Loads persisted export format and header row mode from storage.
  */
-function toggleCopyDropdown(): void {
-  const dropdown = getElementById('copyDropdown');
-  const copyBtn = getElementByIdTyped<HTMLButtonElement>('copyBtn');
-  const isVisible = dropdown.classList.contains('visible');
-
-  if (isVisible) {
-    dropdown.classList.remove('visible');
-    copyBtn.setAttribute('aria-expanded', 'false');
-  } else {
-    dropdown.classList.add('visible');
-    copyBtn.setAttribute('aria-expanded', 'true');
+async function loadExportSettings(): Promise<void> {
+  try {
+    const result = await storageApi.get([STORAGE_KEYS.EXPORT_FORMAT, STORAGE_KEYS.HEADER_MODE]);
+    const savedFormat = result[STORAGE_KEYS.EXPORT_FORMAT];
+    if (savedFormat === 'markdown' || savedFormat === 'csv' || savedFormat === 'xlsx') {
+      exportFormat = savedFormat;
+    }
+    const savedHeader = result[STORAGE_KEYS.HEADER_MODE];
+    if (savedHeader === 'auto' || savedHeader === 'always' || savedHeader === 'never') {
+      headerMode = savedHeader;
+    }
+  } catch (error) {
+    console.warn('Could not load saved export settings:', error);
   }
 }
 
 /**
- * Closes the copy dropdown menu.
+ * Syncs segmented controls, action badges, tooltips, and Copy/Download enabled states.
  */
-function closeCopyDropdown(): void {
-  const dropdown = getElementById('copyDropdown');
-  const copyBtn = getElementByIdTyped<HTMLButtonElement>('copyBtn');
-  dropdown.classList.remove('visible');
-  copyBtn.setAttribute('aria-expanded', 'false');
-}
+function syncExportControls(): void {
+  const meta = EXPORT_FORMAT_META[exportFormat];
 
-/**
- * Toggles the download dropdown menu visibility.
- */
-function toggleDownloadDropdown(): void {
-  const dropdown = getElementById('downloadDropdown');
-  const downloadBtn = getElementByIdTyped<HTMLButtonElement>('downloadBtn');
-  const isVisible = dropdown.classList.contains('visible');
+  const formatButtons = document.querySelectorAll<HTMLButtonElement>('#exportFormatGroup .segmented-btn');
+  formatButtons.forEach(btn => {
+    const isActive = btn.dataset.exportFormat === exportFormat;
+    btn.classList.toggle('active', isActive);
+    btn.setAttribute('aria-pressed', String(isActive));
+  });
 
-  if (isVisible) {
-    dropdown.classList.remove('visible');
-    downloadBtn.setAttribute('aria-expanded', 'false');
-  } else {
-    dropdown.classList.add('visible');
-    downloadBtn.setAttribute('aria-expanded', 'true');
+  const headerButtons = document.querySelectorAll<HTMLButtonElement>('#headerModeGroup .segmented-btn');
+  headerButtons.forEach(btn => {
+    const isActive = btn.dataset.headerMode === headerMode;
+    btn.classList.toggle('active', isActive);
+    btn.setAttribute('aria-pressed', String(isActive));
+  });
+
+  const copyBadge = document.getElementById('copyFormatBadge');
+  if (copyBadge) {
+    copyBadge.textContent = meta.ext;
+    copyBadge.hidden = !meta.canCopy;
   }
-}
 
-/**
- * Closes the download dropdown menu.
- */
-function closeDownloadDropdown(): void {
-  const dropdown = getElementById('downloadDropdown');
-  const downloadBtn = getElementByIdTyped<HTMLButtonElement>('downloadBtn');
-  dropdown.classList.remove('visible');
-  downloadBtn.setAttribute('aria-expanded', 'false');
-}
+  const downloadBadge = document.getElementById('downloadFormatBadge');
+  if (downloadBadge) {
+    downloadBadge.textContent = meta.ext;
+  }
 
-/**
- * Closes all dropdown menus.
- */
-function closeAllDropdowns(): void {
-  closeCopyDropdown();
-  closeDownloadDropdown();
+  const hasSelection = selectedTables.size > 0;
+  const copyBtn = document.getElementById('copyBtn') as HTMLButtonElement | null;
+  if (copyBtn) {
+    copyBtn.title = meta.canCopy
+      ? `Copy selected tables as ${meta.label} (${meta.ext})`
+      : 'Excel (.xlsx) is download-only';
+    copyBtn.setAttribute(
+      'aria-label',
+      meta.canCopy ? `Copy selected tables as ${meta.label}` : 'Copy unavailable for Excel format'
+    );
+    if (!copyBtn.classList.contains('copied')) {
+      copyBtn.disabled = !hasSelection || !meta.canCopy;
+    }
+  }
+
+  const downloadBtn = document.getElementById('downloadBtn') as HTMLButtonElement | null;
+  if (downloadBtn) {
+    downloadBtn.title = `Download selected tables as ${meta.label} (${meta.ext})`;
+    downloadBtn.setAttribute('aria-label', `Download selected tables as ${meta.label}`);
+    downloadBtn.disabled = !hasSelection;
+  }
 }
 
 /**
@@ -817,7 +835,7 @@ function setCopyButtonCopiedState(): void {
   setTimeout(() => {
     btnText.textContent = originalText;
     copyBtn.classList.remove('copied');
-    copyBtn.disabled = selectedTables.size === 0;
+    syncExportControls();
   }, 2000);
 }
 
@@ -1271,12 +1289,7 @@ function updateSelectionCounter(): void {
   counter.textContent = `${count} / ${total}`;
   counter.title = `${count} of ${total} tables selected`;
 
-  const copyBtn = getElementByIdTyped<HTMLButtonElement>('copyBtn');
-  const downloadBtn = getElementByIdTyped<HTMLButtonElement>('downloadBtn');
-  const hasSelection = count > 0;
-
-  copyBtn.disabled = !hasSelection;
-  downloadBtn.disabled = !hasSelection;
+  syncExportControls();
 }
 
 /**
@@ -1312,111 +1325,51 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
   });
 
-  // Setup 3-state header row mode control
+  // Setup persisted export format toggle (MD / CSV / Excel)
+  const formatButtons = document.querySelectorAll<HTMLButtonElement>('#exportFormatGroup .segmented-btn');
+  formatButtons.forEach(btn => {
+    btn.addEventListener('click', () => {
+      const format = btn.dataset.exportFormat as DownloadFormat | undefined;
+      if (format !== 'markdown' && format !== 'csv' && format !== 'xlsx') return;
+      exportFormat = format;
+      syncExportControls();
+      void storageApi.set({ [STORAGE_KEYS.EXPORT_FORMAT]: format }).catch(error => {
+        console.warn('Could not save export format:', error);
+      });
+    });
+  });
+
+  // Setup persisted 3-state header row mode control
   const headerButtons = document.querySelectorAll<HTMLButtonElement>('#headerModeGroup .segmented-btn');
   headerButtons.forEach(btn => {
     btn.addEventListener('click', () => {
       const mode = btn.dataset.headerMode as HeaderMode | undefined;
       if (mode !== 'auto' && mode !== 'always' && mode !== 'never') return;
       headerMode = mode;
-      headerButtons.forEach(other => {
-        const isActive = other === btn;
-        other.classList.toggle('active', isActive);
-        other.setAttribute('aria-pressed', String(isActive));
+      syncExportControls();
+      void storageApi.set({ [STORAGE_KEYS.HEADER_MODE]: mode }).catch(error => {
+        console.warn('Could not save header mode:', error);
       });
     });
   });
 
+  await loadExportSettings();
+  syncExportControls();
+
   await extractTables();
 
-  // Copy button toggle handler
+  // Instant Copy & Download buttons using the selected export format
   const copyBtn = getElementByIdTyped<HTMLButtonElement>('copyBtn');
-  const copyDropdown = getElementById('copyDropdown');
-  const copyMarkdownBtn = getElementByIdTyped<HTMLButtonElement>('copyMarkdownBtn');
-  const copyCsvBtn = getElementByIdTyped<HTMLButtonElement>('copyCsvBtn');
-
-  // Download button toggle handler
   const downloadBtn = getElementByIdTyped<HTMLButtonElement>('downloadBtn');
-  const downloadDropdown = getElementById('downloadDropdown');
-  const downloadMarkdownBtn = getElementByIdTyped<HTMLButtonElement>('downloadMarkdownBtn');
-  const downloadCsvBtn = getElementByIdTyped<HTMLButtonElement>('downloadCsvBtn');
-  const downloadXlsxBtn = getElementByIdTyped<HTMLButtonElement>('downloadXlsxBtn');
 
-  copyBtn.addEventListener('click', () => {
-    if (copyBtn.disabled) return;
-    closeDownloadDropdown();
-    toggleCopyDropdown();
+  copyBtn.addEventListener('click', async () => {
+    if (copyBtn.disabled || selectedTables.size === 0 || exportFormat === 'xlsx') return;
+    await copyToClipboard(exportFormat);
   });
 
   downloadBtn.addEventListener('click', () => {
-    if (downloadBtn.disabled) return;
-    closeCopyDropdown();
-    toggleDownloadDropdown();
-  });
-
-  // Copy dropdown item handlers
-  copyMarkdownBtn.addEventListener('click', async () => {
-    closeCopyDropdown();
-    if (selectedTables.size > 0) {
-      await copyToClipboard('markdown');
-    }
-  });
-
-  copyCsvBtn.addEventListener('click', async () => {
-    closeCopyDropdown();
-    if (selectedTables.size > 0) {
-      await copyToClipboard('csv');
-    }
-  });
-
-  // Download dropdown item handlers
-  downloadMarkdownBtn.addEventListener('click', () => {
-    closeDownloadDropdown();
-    if (selectedTables.size > 0) {
-      downloadFile('markdown');
-    }
-  });
-
-  downloadCsvBtn.addEventListener('click', () => {
-    closeDownloadDropdown();
-    if (selectedTables.size > 0) {
-      downloadFile('csv');
-    }
-  });
-
-  downloadXlsxBtn.addEventListener('click', () => {
-    closeDownloadDropdown();
-    if (selectedTables.size > 0) {
-      downloadFile('xlsx');
-    }
-  });
-
-  // Click outside to close dropdowns
-  document.addEventListener('click', (e) => {
-    const clickInCopyDropdown = copyDropdown.contains(e.target as Node);
-    const clickInCopyButton = copyBtn.contains(e.target as Node);
-    const clickInDownloadDropdown = downloadDropdown.contains(e.target as Node);
-    const clickInDownloadButton = downloadBtn.contains(e.target as Node);
-
-    if (!clickInCopyDropdown && !clickInCopyButton && !clickInDownloadDropdown && !clickInDownloadButton) {
-      closeAllDropdowns();
-    }
-  });
-
-  // Keyboard navigation for copy dropdown
-  copyDropdown.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape') {
-      closeCopyDropdown();
-      copyBtn.focus();
-    }
-  });
-
-  // Keyboard navigation for download dropdown
-  downloadDropdown.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape') {
-      closeDownloadDropdown();
-      downloadBtn.focus();
-    }
+    if (downloadBtn.disabled || selectedTables.size === 0) return;
+    downloadFile(exportFormat);
   });
 
   getElementByIdTyped<HTMLInputElement>('selectAllCheckbox').addEventListener('change', (e) => {

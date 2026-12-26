@@ -121,6 +121,14 @@
 
     <footer class="footer">
       <div class="export-options">
+        <span class="export-option-label">Format</span>
+        <div id="exportFormatGroup" class="segmented-control" role="group" aria-label="Export format">
+          <button type="button" class="segmented-btn active" data-export-format="markdown" aria-pressed="true" title="Markdown (.md)">MD</button>
+          <button type="button" class="segmented-btn" data-export-format="csv" aria-pressed="false" title="CSV (.csv)">CSV</button>
+          <button type="button" class="segmented-btn" data-export-format="xlsx" aria-pressed="false" title="Excel (.xlsx — download only)">Excel</button>
+        </div>
+      </div>
+      <div class="export-options">
         <span class="export-option-label">Header row</span>
         <div id="headerModeGroup" class="segmented-control" role="group" aria-label="First row header mode">
           <button type="button" class="segmented-btn active" data-header-mode="auto" aria-pressed="true">Auto</button>
@@ -129,70 +137,23 @@
         </div>
       </div>
       <div class="footer-toolbar">
-        <div class="copy-button-wrapper">
-          <button type="button" id="copyBtn" class="secondary-btn-action copy-btn-main" disabled aria-label="Copy selected tables" aria-haspopup="true" aria-expanded="false">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <rect x="9" y="9" width="13" height="13" rx="2" ry="2"/>
-              <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>
-            </svg>
-            <span class="btn-text">Copy</span>
-            <svg class="dropdown-arrow" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <polyline points="18 15 12 9 6 15"/>
-            </svg>
-          </button>
-          <div id="copyDropdown" class="copy-dropdown" role="menu" aria-label="Copy format options">
-            <button type="button" id="copyMarkdownBtn" class="copy-dropdown-item" role="menuitem" data-format="markdown">
-              <span class="format-row">
-                <span class="format-name">Markdown</span>
-                <span class="format-ext">.md</span>
-              </span>
-              <span class="format-desc">All selected tables</span>
-            </button>
-            <button type="button" id="copyCsvBtn" class="copy-dropdown-item" role="menuitem" data-format="csv">
-              <span class="format-row">
-                <span class="format-name">CSV</span>
-                <span class="format-ext">.csv</span>
-              </span>
-              <span class="format-desc">All selected tables</span>
-            </button>
-          </div>
-        </div>
-        <div class="download-button-wrapper">
-          <button type="button" id="downloadBtn" class="primary-btn download-btn-main" disabled aria-label="Download selected tables" aria-haspopup="true" aria-expanded="false">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
-              <polyline points="7 10 12 15 17 10"/>
-              <line x1="12" y1="15" x2="12" y2="3"/>
-            </svg>
-            <span class="btn-text">Download</span>
-            <svg class="dropdown-arrow" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <polyline points="18 15 12 9 6 15"/>
-            </svg>
-          </button>
-          <div id="downloadDropdown" class="download-dropdown" role="menu" aria-label="Download format options">
-            <button type="button" id="downloadMarkdownBtn" class="download-dropdown-item" role="menuitem" data-format="markdown">
-              <span class="format-row">
-                <span class="format-name">Markdown</span>
-                <span class="format-ext">.md</span>
-              </span>
-              <span class="format-desc">Save as file</span>
-            </button>
-            <button type="button" id="downloadCsvBtn" class="download-dropdown-item" role="menuitem" data-format="csv">
-              <span class="format-row">
-                <span class="format-name">CSV</span>
-                <span class="format-ext">.csv</span>
-              </span>
-              <span class="format-desc">UTF-8 Excel-ready</span>
-            </button>
-            <button type="button" id="downloadXlsxBtn" class="download-dropdown-item" role="menuitem" data-format="xlsx">
-              <span class="format-row">
-                <span class="format-name">Excel</span>
-                <span class="format-ext">.xlsx</span>
-              </span>
-              <span class="format-desc">Grouped row shading</span>
-            </button>
-          </div>
-        </div>
+        <button type="button" id="copyBtn" class="secondary-btn-action copy-btn-main" disabled aria-label="Copy selected tables" title="Copy as Markdown (.md)">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="9" y="9" width="13" height="13" rx="2" ry="2"/>
+            <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>
+          </svg>
+          <span class="btn-text">Copy</span>
+          <span id="copyFormatBadge" class="btn-format-badge">.md</span>
+        </button>
+        <button type="button" id="downloadBtn" class="primary-btn download-btn-main" disabled aria-label="Download selected tables" title="Download as Markdown (.md)">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+            <polyline points="7 10 12 15 17 10"/>
+            <line x1="12" y1="15" x2="12" y2="3"/>
+          </svg>
+          <span class="btn-text">Download</span>
+          <span id="downloadFormatBadge" class="btn-format-badge">.md</span>
+        </button>
       </div>
     </footer>
 

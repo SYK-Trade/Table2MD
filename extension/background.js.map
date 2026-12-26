@@ -1,7 +1,0 @@
-{
-  "version": 3,
-  "sources": ["../src/background/background.ts"],
-  "sourcesContent": ["/**\r\n * Background service worker for Table2MD browser extension.\r\n * Handles extension lifecycle events.\r\n */\r\n\r\nchrome.runtime.onInstalled.addListener(() => {\r\n  console.log('Table2MD extension installed');\r\n});\r\n\r\nchrome.runtime.onStartup.addListener(() => {\r\n  console.log('Table2MD extension started');\r\n});\r\n"],
-  "mappings": ";;;AAKA,SAAO,QAAQ,YAAY,YAAY,MAAM;AAC3C,YAAQ,IAAI,8BAA8B;AAAA,EAC5C,CAAC;AAED,SAAO,QAAQ,UAAU,YAAY,MAAM;AACzC,YAAQ,IAAI,4BAA4B;AAAA,EAC1C,CAAC;",
-  "names": []
-}
