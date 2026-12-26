@@ -1,6 +1,6 @@
 {
   "name": "table2md-extension",
-  "version": "1.6.0",
+  "version": "1.7.0",
   "description": "Browser extension for extracting tables from webpages and converting to Markdown",
   "type": "module",
   "scripts": {

@@ -14,6 +14,8 @@ import {
   escapeMarkdownCell,
   formatToMarkdown,
   sanitizeFilename,
+  resolveFilename,
+  DEFAULT_FILENAME_TEMPLATE,
   getMatchingPatternTables,
   matchPatternPreferences,
   resolveSavedTableIds,
@@ -662,6 +664,100 @@ describe('sanitizeFilename', () => {
 
   it('should handle mixed case', () => {
     expect(sanitizeFilename('MyFile Name')).toBe('MyFile-Name');
+  });
+});
+
+describe('resolveFilename', () => {
+  const fixedDate = new Date(2026, 11, 26, 9, 5); // 2026-12-26 09:05 local
+
+  it('resolves all supported tokens cleanly', () => {
+    expect(
+      resolveFilename('{domain}_{title}_{table}_{date}_{time}', {
+        pageTitle: 'Quarterly Report: Q4',
+        tableHeading: 'Revenue Breakdown',
+        domain: 'example.com',
+        date: fixedDate
+      })
+    ).toBe('example.com_Quarterly-Report-Q4_Revenue-Breakdown_2026-12-26_09-05');
+  });
+
+  it('includes the single table heading when provided', () => {
+    expect(
+      resolveFilename('{title}-{table}', {
+        pageTitle: 'Dashboard',
+        tableHeading: 'Top Holdings',
+        date: fixedDate
+      })
+    ).toBe('Dashboard-Top-Holdings');
+
+    expect(
+      resolveFilename('{table}', {
+        pageTitle: 'Dashboard',
+        tableHeading: 'Top Holdings',
+        date: fixedDate
+      })
+    ).toBe('Top-Holdings');
+  });
+
+  it('cleans dangling separators when {table} or {domain} is empty', () => {
+    expect(
+      resolveFilename('{title} - {table}', {
+        pageTitle: 'Dashboard',
+        tableHeading: '',
+        date: fixedDate
+      })
+    ).toBe('Dashboard');
+
+    expect(
+      resolveFilename('{title}_{table}_{date}', {
+        pageTitle: 'Dashboard',
+        tableHeading: '',
+        date: fixedDate
+      })
+    ).toBe('Dashboard_2026-12-26');
+
+    expect(
+      resolveFilename('{domain}_{title}', {
+        pageTitle: 'Local Report',
+        domain: '',
+        date: fixedDate
+      })
+    ).toBe('Local-Report');
+  });
+
+  it('falls back to page title or "tables" when the resolved stem is empty', () => {
+    expect(
+      resolveFilename('{table}', {
+        pageTitle: 'Quarterly Report',
+        tableHeading: '',
+        date: fixedDate
+      })
+    ).toBe('Quarterly-Report');
+
+    expect(
+      resolveFilename('', {
+        pageTitle: 'Quarterly Report',
+        date: fixedDate
+      })
+    ).toBe(resolveFilename(DEFAULT_FILENAME_TEMPLATE, { pageTitle: 'Quarterly Report', date: fixedDate }));
+
+    expect(
+      resolveFilename('{table}', {
+        pageTitle: '',
+        tableHeading: '',
+        date: fixedDate
+      })
+    ).toBe('tables');
+  });
+
+  it('truncates long names without leaving trailing separators', () => {
+    const result = resolveFilename('{title}', {
+      pageTitle: 'word-'.repeat(30),
+      maxLength: 10,
+      date: fixedDate
+    });
+    expect(result.length).toBeLessThanOrEqual(10);
+    expect(result.endsWith('-')).toBe(false);
   });
 });
 

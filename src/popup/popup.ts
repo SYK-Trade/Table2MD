@@ -19,7 +19,8 @@ import {
   parseUrlIntoSegments,
   buildPatternFromSegments,
   formatToMarkdown,
-  sanitizeFilename,
+  resolveFilename,
+  DEFAULT_FILENAME_TEMPLATE,
   matchPatternPreferences,
   mergePreferenceSources,
   formatToCSV,
@@ -51,6 +52,16 @@ let currentDomain = '';
 let currentTabUrl = '';
 let exportFormat: DownloadFormat = 'markdown';
 let headerMode: HeaderMode = 'auto';
+let filenamePreset: FilenamePreset = DEFAULT_FILENAME_TEMPLATE;
+let domainPrefMatched = false;
+let patternPrefMatched = false;
+
+const FILENAME_PRESETS = ['{title}', '{table}', '{title}-{table}', '{title}-{date}'] as const;
+type FilenamePreset = (typeof FILENAME_PRESETS)[number];
+
+function isFilenamePreset(value: unknown): value is FilenamePreset {
+  return typeof value === 'string' && (FILENAME_PRESETS as readonly string[]).includes(value);
+}
 
 const EXPORT_FORMAT_META: Record<DownloadFormat, { ext: string; label: string; canCopy: boolean }> = {
   markdown: { ext: '.md', label: 'Markdown', canCopy: true },
@@ -415,6 +426,9 @@ async function saveCurrentPattern(): Promise<void> {
 
   try {
     await savePatternPreferences(pattern, currentDomain, selectedTables);
+    patternPrefMatched = true;
+    updateSaveStatusLabel();
+    hidePatternBuilderPanel();
     showNotification(`Pattern saved: ${pattern}`, 'success');
   } catch (error) {
     const message = (error as Error).message || 'Could not save pattern.';
@@ -437,6 +451,64 @@ function showPreferencesPanel(): void {
 function hidePreferencesPanel(): void {
   const panel = getElementById('preferencesPanel');
   panel.classList.remove('visible');
+}
+
+/**
+ * Shows the options modal sheet.
+ */
+function showOptionsPanel(): void {
+  const panel = document.getElementById('optionsPanel');
+  const btn = document.getElementById('openOptionsBtn');
+  panel?.classList.add('visible');
+  btn?.setAttribute('aria-expanded', 'true');
+}
+
+/**
+ * Hides the options modal sheet.
+ */
+function hideOptionsPanel(): void {
+  const panel = document.getElementById('optionsPanel');
+  const btn = document.getElementById('openOptionsBtn');
+  panel?.classList.remove('visible');
+  btn?.setAttribute('aria-expanded', 'false');
+}
+
+/**
+ * Shows the URL pattern builder modal sheet.
+ */
+function showPatternBuilderPanel(): void {
+  const panel = document.getElementById('patternBuilderContent');
+  panel?.classList.add('visible');
+}
+
+/**
+ * Hides the URL pattern builder modal sheet.
+ */
+function hidePatternBuilderPanel(): void {
+  const panel = document.getElementById('patternBuilderContent');
+  panel?.classList.remove('visible');
+}
+
+/**
+ * Updates the subtle Remember / Saved status label under the table list.
+ */
+function updateSaveStatusLabel(): void {
+  const label = document.getElementById('saveStatusLabel');
+  if (!label) return;
+
+  if (domainPrefMatched && patternPrefMatched) {
+    label.textContent = 'Saved · domain & pattern';
+    label.classList.add('is-saved');
+  } else if (domainPrefMatched) {
+    label.textContent = 'Saved · domain';
+    label.classList.add('is-saved');
+  } else if (patternPrefMatched) {
+    label.textContent = 'Saved · pattern';
+    label.classList.add('is-saved');
+  } else {
+    label.textContent = 'Remember';
+    label.classList.remove('is-saved');
+  }
 }
 
 /**
@@ -502,6 +574,10 @@ async function loadPreferencesList(): Promise<void> {
           toggleLabel.title = nextEnabled
             ? 'Disable saved preferences for this domain'
             : 'Enable saved preferences for this domain';
+          if (domain === currentDomain) {
+            domainPrefMatched = nextEnabled;
+            updateSaveStatusLabel();
+          }
         } catch (error) {
           toggleInput.checked = !nextEnabled;
           const message = (error as Error).message || 'Could not update preference.';
@@ -584,9 +660,17 @@ async function loadPreferencesList(): Promise<void> {
       const type = target.dataset.type;
       try {
         if (type === 'domain') {
-          await clearPreferences(target.dataset.domain!);
+          const clearedDomain = target.dataset.domain!;
+          await clearPreferences(clearedDomain);
+          if (clearedDomain === currentDomain) {
+            domainPrefMatched = false;
+            updateSaveStatusLabel();
+          }
         } else {
           await deletePatternPreferences(target.dataset.pattern!);
+          const updatedPatterns = await loadAllPatternPreferences();
+          patternPrefMatched = matchPatternPreferences(currentTabUrl, updatedPatterns).matched;
+          updateSaveStatusLabel();
         }
         await loadPreferencesList();
       } catch (error) {
@@ -632,6 +716,68 @@ function getMarkdownFormatOptions(): { firstRowIsHeader?: boolean } | undefined 
 }
 
 /**
+ * Returns the heading of the single selected table, or empty string when 0 or 2+ are selected.
+ */
+function getSingleSelectedTableHeading(selectedData: TableData[]): string {
+  return selectedData.length === 1 ? (selectedData[0].heading || '') : '';
+}
+
+function isTableScopedPreset(preset: FilenamePreset): boolean {
+  return preset.includes('{table}');
+}
+
+function getEffectiveFilenamePreset(selectedCount: number): FilenamePreset {
+  if (selectedCount > 1 && isTableScopedPreset(filenamePreset)) {
+    return DEFAULT_FILENAME_TEMPLATE;
+  }
+  return filenamePreset;
+}
+
+/**
+ * Resolves the full export filename (with extension) for the current selection and preset.
+ */
+function buildExportFilename(format: DownloadFormat, selectedData: TableData[], preset?: FilenamePreset): string {
+  const effectivePreset = preset ?? getEffectiveFilenamePreset(selectedData.length);
+  const stem = resolveFilename(effectivePreset, {
+    pageTitle: pageTitle || 'tables',
+    tableHeading: getSingleSelectedTableHeading(selectedData),
+    domain: currentDomain,
+    maxLength: CONFIG.MAX_FILENAME_LENGTH
+  });
+  const ext = format === 'markdown' ? 'md' : format === 'csv' ? 'csv' : 'xlsx';
+  return `${stem}.${ext}`;
+}
+
+/**
+ * Updates the filename preset buttons, disabled states, tooltips, and live preview on the main screen.
+ */
+function syncFilenameControls(): void {
+  const selectedData = extractedTables.filter(table => selectedTables.has(table.id));
+  const isMultiTable = selectedData.length > 1;
+  const effectivePreset = getEffectiveFilenamePreset(selectedData.length);
+  const resolved = buildExportFilename(exportFormat, selectedData, effectivePreset);
+
+  const preview = document.getElementById('filenamePreview');
+  if (preview) {
+    preview.textContent = resolved;
+    preview.title = resolved;
+  }
+
+  document.querySelectorAll<HTMLButtonElement>('#filenamePresets .segmented-btn').forEach(btn => {
+    const preset = btn.dataset.filenamePreset;
+    if (!isFilenamePreset(preset)) return;
+    const isDisabled = isMultiTable && isTableScopedPreset(preset);
+    const isActive = !isDisabled && preset === effectivePreset;
+    btn.disabled = isDisabled;
+    btn.classList.toggle('active', isActive);
+    btn.setAttribute('aria-pressed', String(isActive));
+    btn.title = isDisabled
+      ? 'Available when 1 table is selected'
+      : buildExportFilename(exportFormat, selectedData, preset);
+  });
+}
+
+/**
  * Downloads the selected tables as a file in the specified format.
  * @param format - The format to download (markdown, csv, or xlsx)
  */
@@ -641,21 +787,18 @@ function downloadFile(format: DownloadFormat): void {
   }
 
   const selectedTablesData = extractedTables.filter(table => selectedTables.has(table.id));
-  const sanitizedName = sanitizeFilename(pageTitle, CONFIG.MAX_FILENAME_LENGTH);
+  const filename = buildExportFilename(format, selectedTablesData);
 
   let blob: Blob;
-  let extension: string;
 
   if (format === 'markdown') {
     const content = formatToMarkdown(selectedTablesData, getMarkdownFormatOptions());
     blob = new Blob([content], { type: 'text/markdown;charset=utf-8' });
-    extension = 'md';
   } else if (format === 'csv') {
     const csvTables = formatToCSV(selectedTablesData, getMarkdownFormatOptions());
     // Prepend UTF-8 BOM so Excel opens CJK/RTL/accented text cleanly.
     const content = '\uFEFF' + csvTables.join('\n\n');
     blob = new Blob([content], { type: 'text/csv;charset=utf-8' });
-    extension = 'csv';
   } else {
     const extractOpts = getExtractOptions();
     const bytes = buildXlsx(selectedTablesData, {
@@ -669,14 +812,13 @@ function downloadFile(format: DownloadFormat): void {
     blob = new Blob([arrayBuffer], {
       type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
     });
-    extension = 'xlsx';
   }
 
   const url = URL.createObjectURL(blob);
 
   const a = document.createElement('a');
   a.href = url;
-  a.download = `${sanitizedName}.${extension}`;
+  a.download = filename;
   document.body.appendChild(a);
   a.click();
   document.body.removeChild(a);
@@ -752,7 +894,11 @@ async function copyToClipboard(format: CopyFormat): Promise<void> {
  */
 async function loadExportSettings(): Promise<void> {
   try {
-    const result = await storageApi.get([STORAGE_KEYS.EXPORT_FORMAT, STORAGE_KEYS.HEADER_MODE]);
+    const result = await storageApi.get([
+      STORAGE_KEYS.EXPORT_FORMAT,
+      STORAGE_KEYS.HEADER_MODE,
+      STORAGE_KEYS.FILENAME_TEMPLATE
+    ]);
     const savedFormat = result[STORAGE_KEYS.EXPORT_FORMAT];
     if (savedFormat === 'markdown' || savedFormat === 'csv' || savedFormat === 'xlsx') {
       exportFormat = savedFormat;
@@ -760,6 +906,10 @@ async function loadExportSettings(): Promise<void> {
     const savedHeader = result[STORAGE_KEYS.HEADER_MODE];
     if (savedHeader === 'auto' || savedHeader === 'always' || savedHeader === 'never') {
       headerMode = savedHeader;
+    }
+    const savedPreset = result[STORAGE_KEYS.FILENAME_TEMPLATE];
+    if (isFilenamePreset(savedPreset)) {
+      filenamePreset = savedPreset;
     }
   } catch (error) {
     console.warn('Could not load saved export settings:', error);
@@ -814,10 +964,15 @@ function syncExportControls(): void {
 
   const downloadBtn = document.getElementById('downloadBtn') as HTMLButtonElement | null;
   if (downloadBtn) {
-    downloadBtn.title = `Download selected tables as ${meta.label} (${meta.ext})`;
+    const selectedData = extractedTables.filter(table => selectedTables.has(table.id));
+    downloadBtn.title = hasSelection
+      ? `Download ${buildExportFilename(exportFormat, selectedData)}`
+      : `Download selected tables as ${meta.label} (${meta.ext})`;
     downloadBtn.setAttribute('aria-label', `Download selected tables as ${meta.label}`);
     downloadBtn.disabled = !hasSelection;
   }
+
+  syncFilenameControls();
 }
 
 /**
@@ -919,6 +1074,7 @@ async function loadSavedPreferences(
 ): Promise<{
   savedPreferences: Set<string> | null;
   prefsEnabled: boolean;
+  domainMatched: boolean;
   patternMatched: boolean;
   patternIdCount: number;
 }> {
@@ -945,6 +1101,7 @@ async function loadSavedPreferences(
   return {
     savedPreferences: mergedPreferences,
     prefsEnabled,
+    domainMatched: effectiveDomainPrefs !== null,
     patternMatched: patternMatch.matched,
     patternIdCount: patternMatch.tables.size
   };
@@ -1086,6 +1243,8 @@ function setupSaveDomainButton(): void {
     try {
       await savePrefsEnabled(currentDomain, true);
       await savePreferences(currentDomain, selectedTables);
+      domainPrefMatched = true;
+      updateSaveStatusLabel();
       btn.textContent = 'Saved!';
       if (resetTimer) clearTimeout(resetTimer);
       resetTimer = setTimeout(() => {
@@ -1125,8 +1284,10 @@ function renderTableList(tables: TableData[], tabId: number, savedPreferences: S
 
 /**
  * Extracts tables from the current page.
+ * When `preserveLayout` is true and rows are already rendered, keeps the current
+ * UI mounted while re-extracting to avoid popup resizing/flicker behind open sheets.
  */
-async function extractTables(): Promise<void> {
+async function extractTables(options?: { preserveLayout?: boolean }): Promise<void> {
   const statusDiv = getElementById('status');
   const downloadBtn = getElementByIdTyped<HTMLButtonElement>('downloadBtn');
   const copyBtn = getElementByIdTyped<HTMLButtonElement>('copyBtn');
@@ -1134,22 +1295,29 @@ async function extractTables(): Promise<void> {
   const tableList = getElementById('tableList');
   const selectAllCheckbox = getElementByIdTyped<HTMLInputElement>('selectAllCheckbox');
   const savePreferenceSection = getElementById('savePreferenceSection');
-
-  statusDiv.textContent = 'Extracting tables...';
-  statusDiv.className = 'status loading';
-  previewDiv.innerHTML = '';
-  downloadBtn.disabled = true;
-  copyBtn.disabled = true;
-  selectedTables.clear();
-  tableList.classList.remove('visible');
-  // Don't offer domain/pattern save until this page has tables (empty
-  // prefs_<domain> means "select none" site-wide).
-  savePreferenceSection.hidden = true;
-  savePreferenceSection.classList.remove('visible');
   const saveDomainBtn = getElementByIdTyped<HTMLButtonElement>('saveDomainBtn');
-  saveDomainBtn.disabled = true;
-
   const refreshBtnEl = document.getElementById('refreshTablesBtn') as HTMLButtonElement | null;
+  const footer = document.querySelector('.footer') as HTMLElement;
+
+  const preserveLayout = Boolean(options?.preserveLayout && extractedTables.length > 0);
+
+  if (!preserveLayout) {
+    statusDiv.textContent = 'Extracting tables...';
+    statusDiv.className = 'status loading';
+    previewDiv.innerHTML = '';
+    downloadBtn.disabled = true;
+    copyBtn.disabled = true;
+    selectedTables.clear();
+    tableList.classList.remove('visible');
+    // Don't offer domain/pattern save until this page has tables (empty
+    // prefs_<domain> means "select none" site-wide).
+    savePreferenceSection.hidden = true;
+    domainPrefMatched = false;
+    patternPrefMatched = false;
+    updateSaveStatusLabel();
+    saveDomainBtn.disabled = true;
+  }
+
   if (refreshBtnEl) refreshBtnEl.disabled = true;
 
   try {
@@ -1160,22 +1328,32 @@ async function extractTables(): Promise<void> {
     if (refreshBtnEl) refreshBtnEl.disabled = false;
 
     if (tables.length === 0) {
+      previewDiv.innerHTML = '';
+      selectedTables.clear();
+      downloadBtn.disabled = true;
+      copyBtn.disabled = true;
+      domainPrefMatched = false;
+      patternPrefMatched = false;
+      updateSaveStatusLabel();
       statusDiv.textContent = 'No tables found on this page.';
       statusDiv.className = 'status warning';
       tableList.classList.add('visible');
-      (document.querySelector('.footer') as HTMLElement).classList.remove('visible');
+      footer.classList.remove('visible');
       savePreferenceSection.hidden = true;
       saveDomainBtn.disabled = true;
       return;
     }
 
     savePreferenceSection.hidden = false;
-    saveDomainBtn.disabled = false;
+    saveDomainBtn.disabled = !currentDomain;
 
     let savedPreferences: Set<string> | null = null;
     try {
       const loaded = await loadSavedPreferences(currentDomain, tables);
       savedPreferences = loaded.savedPreferences;
+      domainPrefMatched = loaded.domainMatched;
+      patternPrefMatched = loaded.patternMatched;
+      updateSaveStatusLabel();
       // Pattern matched the URL but no current table could be resolved
       // (stale fingerprints from another page, or the layout changed).
       if (
@@ -1201,8 +1379,9 @@ async function extractTables(): Promise<void> {
     downloadBtn.disabled = false;
     copyBtn.disabled = false;
     tableList.classList.add('visible');
-    (document.querySelector('.footer') as HTMLElement).classList.add('visible');
+    footer.classList.add('visible');
 
+    selectedTables.clear();
     renderTableList(tables, tab.id!, savedPreferences);
 
     selectAllCheckbox.checked = selectedTables.size === extractedTables.length;
@@ -1231,8 +1410,7 @@ async function extractTables(): Promise<void> {
     // Create new handler functions
     if (togglePatternBtn && patternContent) {
       togglePatternBtnHandler = () => {
-        patternContent.classList.toggle('visible');
-        togglePatternBtn.classList.toggle('expanded');
+        showPatternBuilderPanel();
       };
       togglePatternBtn.addEventListener('click', togglePatternBtnHandler);
     }
@@ -1249,6 +1427,17 @@ async function extractTables(): Promise<void> {
 
   } catch (error) {
     updateDomainBadge();
+    previewDiv.innerHTML = '';
+    selectedTables.clear();
+    downloadBtn.disabled = true;
+    copyBtn.disabled = true;
+    tableList.classList.remove('visible');
+    footer.classList.remove('visible');
+    savePreferenceSection.hidden = true;
+    domainPrefMatched = false;
+    patternPrefMatched = false;
+    updateSaveStatusLabel();
+    saveDomainBtn.disabled = true;
     const msg = (error as Error).message || '';
     const isExtractTransport =
       msg.includes('Receiving end does not exist') ||
@@ -1299,30 +1488,53 @@ document.addEventListener('DOMContentLoaded', async () => {
   // Setup save domain button once (before extractTables)
   setupSaveDomainButton();
 
-  // Setup clickable heading for save preference section
-  const savePrefHeading = getElementById('savePrefHeading');
-  savePrefHeading.addEventListener('click', () => {
-    const savePreferenceSection = getElementById('savePreferenceSection');
-    savePreferenceSection.classList.toggle('visible');
+  // Setup options modal sheet and live re-extract toggles
+  document.getElementById('openOptionsBtn')?.addEventListener('click', showOptionsPanel);
+  document.getElementById('closeOptionsBtn')?.addEventListener('click', hideOptionsPanel);
+  document.getElementById('optionsPanel')?.addEventListener('click', (e) => {
+    if (e.target === e.currentTarget) {
+      hideOptionsPanel();
+    }
   });
 
-  // Setup collapsible extraction options section and live re-extract toggles
-  const optionsHeading = document.getElementById('optionsHeading');
-  const optionsSection = document.getElementById('optionsSection');
-  if (optionsHeading && optionsSection) {
-    optionsHeading.addEventListener('click', () => {
-      const isVisible = optionsSection.classList.toggle('visible');
-      optionsHeading.setAttribute('aria-expanded', String(isVisible));
-    });
-  }
+  // Setup pattern builder modal sheet close handlers
+  document.getElementById('closePatternBtn')?.addEventListener('click', hidePatternBuilderPanel);
+  document.getElementById('patternBuilderContent')?.addEventListener('click', (e) => {
+    if (e.target === e.currentTarget) {
+      hidePatternBuilderPanel();
+    }
+  });
+
+  // Allow Escape to dismiss open modal sheets (unless confirm dialog is active)
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape') return;
+    const confirmDialog = document.getElementById('confirmDialog');
+    if (confirmDialog?.classList.contains('visible')) return;
+    hideOptionsPanel();
+    hidePatternBuilderPanel();
+    hidePreferencesPanel();
+  });
 
   ['dropEmptyColumnsCheckbox', 'fillMergedCellsCheckbox', 'includeHiddenCheckbox'].forEach(id => {
     const input = document.getElementById(id) as HTMLInputElement | null;
     if (input) {
       input.addEventListener('change', () => {
-        void extractTables();
+        void extractTables({ preserveLayout: true });
       });
     }
+  });
+
+  // Setup persisted filename preset options on the main screen
+  document.querySelectorAll<HTMLButtonElement>('#filenamePresets .segmented-btn').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const preset = btn.dataset.filenamePreset;
+      if (btn.disabled || !isFilenamePreset(preset)) return;
+      filenamePreset = preset;
+      syncExportControls();
+      void storageApi.set({ [STORAGE_KEYS.FILENAME_TEMPLATE]: preset }).catch(error => {
+        console.warn('Could not save filename preset:', error);
+      });
+    });
   });
 
   // Setup persisted export format toggle (MD / CSV / Excel)
@@ -1396,7 +1608,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     refreshBtn.addEventListener('click', async () => {
       refreshBtn.disabled = true;
       try {
-        await extractTables();
+        await extractTables({ preserveLayout: true });
       } finally {
         // re-enabled inside extractTables on success; keep enabled on empty too
         if (refreshBtn.disabled) {
@@ -1421,6 +1633,9 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (confirmed) {
       try {
         await clearAllPreferences();
+        domainPrefMatched = false;
+        patternPrefMatched = false;
+        updateSaveStatusLabel();
         await loadPreferencesList();
         showNotification('All preferences cleared', 'success');
       } catch (error) {

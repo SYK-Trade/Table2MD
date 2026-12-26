@@ -25,7 +25,7 @@ interface WindowWithTable2MD extends Window {
   '__table2md_6f8a9b2c__cachedTables': HTMLTableElement[];
   '__table2md_6f8a9b2c__tableMap': Map<string, HTMLTableElement>;
   '__table2md_6f8a9b2c__lastFlashedTableId': string | null;
-  '__table2md_6f8a9b2c__debouncedFlash': ((tableId: string) => void) & { clear: () => void };
+  '__table2md_6f8a9b2c__debouncedFlash': ((tableId: string) => void) & { clear: (tableId?: string) => void };
   '__table2md_6f8a9b2c__debouncedUnflash': ((tableId: string) => void) & { clear: (tableId?: string) => void };
   '__table2md_6f8a9b2c__onMessage': (
     request: { action?: string; tableId?: string; options?: ExtractOptions },
@@ -160,13 +160,17 @@ function handleContentMessage(
   }
 
   if (request.action === 'flashTable') {
-    (window[NS + 'debouncedFlash'] as (tableId: string) => void)(String(request.tableId));
+    const tableId = String(request.tableId);
+    window['__table2md_6f8a9b2c__debouncedUnflash']?.clear(tableId);
+    window['__table2md_6f8a9b2c__debouncedFlash'](tableId);
     sendResponse({ status: 'ok' });
     return true;
   }
 
   if (request.action === 'unflashTable') {
-    (window[NS + 'debouncedUnflash'] as (tableId: string) => void)(String(request.tableId));
+    const tableId = String(request.tableId);
+    window['__table2md_6f8a9b2c__debouncedFlash']?.clear(tableId);
+    window['__table2md_6f8a9b2c__debouncedUnflash'](tableId);
     sendResponse({ status: 'ok' });
     return true;
   }

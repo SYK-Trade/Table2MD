@@ -1592,6 +1592,31 @@ describe('createDebouncedHighlight', () => {
 
     expect(callback).not.toHaveBeenCalled();
   });
+
+  it('should clear only when the specified tableId matches the pending call', () => {
+    const callback = vi.fn();
+    const debounced = createDebouncedHighlight(callback, 100);
+
+    debounced('1');
+    debounced.clear('2');
+    vi.advanceTimersByTime(100);
+    expect(callback).toHaveBeenCalledTimes(1);
+    expect(callback).toHaveBeenCalledWith('1');
+
+    callback.mockClear();
+    debounced('1');
+    debounced.clear('1');
+    vi.advanceTimersByTime(100);
+    expect(callback).not.toHaveBeenCalled();
+
+    // Sweeping from '1' to '2' then receiving a late leave for '1' must keep '2'
+    debounced('1');
+    debounced('2');
+    debounced.clear('1');
+    vi.advanceTimersByTime(100);
+    expect(callback).toHaveBeenCalledTimes(1);
+    expect(callback).toHaveBeenCalledWith('2');
+  });
 });
 
 describe('createPerTableDebouncedHighlight', () => {

@@ -513,6 +513,74 @@ export function sanitizeFilename(name: string, maxLength = 200): string {
 }
 
 /**
+ * Default export filename template (without extension).
+ */
+export const DEFAULT_FILENAME_TEMPLATE = '{title}' as const;
+
+/**
+ * Context values substituted into a filename template.
+ */
+export interface FilenameContext {
+  pageTitle: string;
+  tableHeading?: string;
+  domain?: string;
+  date?: Date;
+  maxLength?: number;
+}
+
+function formatDateStamp(date: Date): string {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, '0');
+  const day = String(date.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
+
+function formatTimeStamp(date: Date): string {
+  const hours = String(date.getHours()).padStart(2, '0');
+  const minutes = String(date.getMinutes()).padStart(2, '0');
+  return `${hours}-${minutes}`;
+}
+
+function cleanFilenameStem(raw: string, maxLength: number): string {
+  return sanitizeFilename(raw, maxLength * 2)
+    .replace(/_+/g, '_')
+    .replace(/-_-|-_|_-/g, '_')
+    .replace(/^[-_.\s]+|[-_.\s]+$/g, '')
+    .slice(0, maxLength)
+    .replace(/[-_.\s]+$/g, '');
+}
+
+/**
+ * Resolves a filename template (without extension) into a safe filename stem.
+ * Supports `{title}`, `{table}`, `{domain}`, `{date}`, and `{time}` tokens.
+ * Cleans dangling separators when optional tokens (like `{table}`) are empty,
+ * and falls back to the sanitized page title or `'tables'`.
+ */
+export function resolveFilename(template: string, context: FilenameContext): string {
+  const maxLength = context.maxLength ?? CONFIG.MAX_FILENAME_LENGTH;
+  const now = context.date ?? new Date();
+  const trimmedTemplate = template.trim() || DEFAULT_FILENAME_TEMPLATE;
+
+  const tokens: Record<string, string> = {
+    title: context.pageTitle.trim(),
+    table: (context.tableHeading ?? '').trim(),
+    domain: (context.domain ?? '').trim(),
+    date: formatDateStamp(now),
+    time: formatTimeStamp(now)
+  };
+
+  const replaced = trimmedTemplate.replace(/\{(title|table|domain|date|time)\}/g, (_match, key: string) => {
+    return tokens[key] ?? '';
+  });
+
+  const stem = cleanFilenameStem(replaced, maxLength);
+  if (stem) return stem;
+
+  const fallback = cleanFilenameStem(context.pageTitle, maxLength);
+  return fallback || 'tables';
+}
+
+/**
  * Storage key constants
  */
 export const STORAGE_KEYS = {
@@ -522,7 +590,8 @@ export const STORAGE_KEYS = {
   PREFS_ENABLED_PREFIX: 'prefsEnabled_',
   PATTERN_PREFS: 'patternPrefs',
   EXPORT_FORMAT: 'exportFormat',
-  HEADER_MODE: 'headerMode'
+  HEADER_MODE: 'headerMode',
+  FILENAME_TEMPLATE: 'filenameTemplate'
 } as const;
 
 /**

@@ -1912,24 +1912,33 @@ export function clearAllHighlights(cachedTables: HTMLTableElement[] = []): void 
 export function createDebouncedHighlight(
   callback: (tableId: string) => void,
   delay: number = CONFIG.HIGHLIGHT_DEBOUNCE_DELAY
-): ((tableId: string) => void) & { clear: () => void } {
+): ((tableId: string) => void) & { clear: (tableId?: string) => void } {
   let timeoutId: ReturnType<typeof setTimeout> | null = null;
+  let pendingTableId: string | null = null;
 
   const debounced = (tableId: string) => {
     if (timeoutId) {
       clearTimeout(timeoutId);
     }
 
+    pendingTableId = tableId;
     timeoutId = setTimeout(() => {
+      timeoutId = null;
+      pendingTableId = null;
       callback(tableId);
     }, delay);
   };
 
-  debounced.clear = () => {
+  debounced.clear = (tableId?: string) => {
+    if (tableId !== undefined && pendingTableId !== tableId) {
+      return;
+    }
+
     if (timeoutId) {
       clearTimeout(timeoutId);
       timeoutId = null;
     }
+    pendingTableId = null;
   };
 
   return debounced;

@@ -12,7 +12,20 @@
         <img src="logo.svg" alt="" class="brand-logo" width="22" height="22">
         <h1 class="title">Table2MD</h1>
       </div>
-      <span id="currentDomainBadge" class="domain-badge" hidden></span>
+      <div class="header-actions">
+        <span id="currentDomainBadge" class="domain-badge" hidden></span>
+        <button type="button" id="managePrefsBtn" class="header-icon-btn" aria-label="Saved preferences" title="Saved preferences" aria-haspopup="dialog">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/>
+          </svg>
+        </button>
+        <button type="button" id="openOptionsBtn" class="header-icon-btn" aria-label="Settings" title="Settings" aria-haspopup="dialog" aria-expanded="false">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="3"/>
+            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/>
+          </svg>
+        </button>
+      </div>
     </header>
 
     <main class="main">
@@ -44,79 +57,14 @@
           </div>
         </div>
         <div id="preview" class="preview-list"></div>
-      </section>
-
-      <section id="savePreferenceSection" class="save-preference-section">
-        <button type="button" id="savePrefHeading" class="section-heading clickable">
-          <span class="section-heading-label">Save selection for</span>
-          <svg class="heading-chevron" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <polyline points="6 9 12 15 18 9"/>
-          </svg>
-        </button>
-        <div class="save-pref-content">
-          <div class="pref-buttons-row">
-            <button type="button" id="saveDomainBtn" class="secondary-btn-half">This domain</button>
-            <button type="button" id="togglePatternBuilder" class="secondary-btn-half toggle-pattern-btn">
-              <span>URL pattern</span>
-              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <polyline points="6 9 12 15 18 9"/>
-              </svg>
-            </button>
-          </div>
-
-          <div id="patternBuilderContent" class="pattern-builder-content">
-            <div class="current-url">
-              <span class="url-label">Click segments to wildcard (<code>*</code>)</span>
-              <div id="urlSegments" class="url-segments"></div>
-            </div>
-
-            <div class="pattern-preview">
-              <span class="url-label">Preview</span>
-              <code id="patternDisplay"></code>
-            </div>
-
-            <div class="pattern-actions">
-              <button type="button" id="resetPatternBtn" class="secondary-btn">Reset</button>
-              <button type="button" id="savePatternBtn" class="primary-btn-small">Save Pattern</button>
-            </div>
+        <div id="savePreferenceSection" class="save-strip" hidden>
+          <span id="saveStatusLabel" class="save-strip-label">Remember</span>
+          <div class="save-strip-actions">
+            <button type="button" id="saveDomainBtn" class="save-strip-btn" title="Save current selection for this domain">This domain</button>
+            <button type="button" id="togglePatternBuilder" class="save-strip-btn" aria-haspopup="dialog" title="Save selection for a custom URL pattern">Pattern…</button>
           </div>
         </div>
       </section>
-
-      <section id="optionsSection" class="options-section">
-        <button type="button" id="optionsHeading" class="section-heading clickable" aria-expanded="false">
-          <span class="section-heading-label">Extraction options</span>
-          <svg class="heading-chevron" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <polyline points="6 9 12 15 18 9"/>
-          </svg>
-        </button>
-        <div class="options-content">
-          <label class="checkbox-label option-row">
-            <input type="checkbox" id="dropEmptyColumnsCheckbox">
-            <span class="checkmark"></span>
-            <span>Drop empty columns</span>
-          </label>
-          <label class="checkbox-label option-row">
-            <input type="checkbox" id="fillMergedCellsCheckbox">
-            <span class="checkmark"></span>
-            <span>Repeat merged cells</span>
-          </label>
-          <label class="checkbox-label option-row">
-            <input type="checkbox" id="includeHiddenCheckbox">
-            <span class="checkmark"></span>
-            <span>Include hidden tables</span>
-          </label>
-        </div>
-      </section>
-
-      <div class="preferences-section">
-        <button type="button" id="managePrefsBtn" class="link-btn">
-          <span>Saved preferences</span>
-          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <polyline points="9 18 15 12 9 6"/>
-          </svg>
-        </button>
-      </div>
     </main>
 
     <footer class="footer">
@@ -128,12 +76,19 @@
           <button type="button" class="segmented-btn" data-export-format="xlsx" aria-pressed="false" title="Excel (.xlsx — download only)">Excel</button>
         </div>
       </div>
-      <div class="export-options">
-        <span class="export-option-label">Header row</span>
-        <div id="headerModeGroup" class="segmented-control" role="group" aria-label="First row header mode">
-          <button type="button" class="segmented-btn active" data-header-mode="auto" aria-pressed="true">Auto</button>
-          <button type="button" class="segmented-btn" data-header-mode="always" aria-pressed="false">Always</button>
-          <button type="button" class="segmented-btn" data-header-mode="never" aria-pressed="false">Never</button>
+      <div class="export-options export-options--filename">
+        <div class="export-options-row">
+          <span class="export-option-label">Filename</span>
+          <div id="filenamePresets" class="segmented-control segmented-control--four" role="group" aria-label="Filename option">
+            <button type="button" class="segmented-btn active" data-filename-preset="{title}" aria-pressed="true">Title</button>
+            <button type="button" class="segmented-btn" data-filename-preset="{table}" aria-pressed="false">Table</button>
+            <button type="button" class="segmented-btn" data-filename-preset="{title}-{table}" aria-pressed="false">Title + Table</button>
+            <button type="button" class="segmented-btn" data-filename-preset="{title}-{date}" aria-pressed="false">Title + Date</button>
+          </div>
+        </div>
+        <div class="filename-preview-line">
+          <span class="filename-preview-label">Preview</span>
+          <code id="filenamePreview" class="filename-preview"></code>
         </div>
       </div>
       <div class="footer-toolbar">
@@ -156,6 +111,74 @@
         </button>
       </div>
     </footer>
+
+    <div id="optionsPanel" class="modal-sheet" role="dialog" aria-modal="true" aria-labelledby="optionsPanelTitle">
+      <div class="modal-sheet-content">
+        <div class="preferences-header">
+          <h3 id="optionsPanelTitle">Settings</h3>
+          <button type="button" id="closeOptionsBtn" class="close-btn" aria-label="Close settings">&times;</button>
+        </div>
+
+        <div class="options-sheet-group">
+          <div class="options-sheet-row">
+            <span class="options-sheet-label">Header row</span>
+            <div id="headerModeGroup" class="segmented-control" role="group" aria-label="First row header mode">
+              <button type="button" class="segmented-btn active" data-header-mode="auto" aria-pressed="true">Auto</button>
+              <button type="button" class="segmented-btn" data-header-mode="always" aria-pressed="false">Always</button>
+              <button type="button" class="segmented-btn" data-header-mode="never" aria-pressed="false">Never</button>
+            </div>
+          </div>
+          <p class="options-sheet-hint">Auto detects <code>&lt;thead&gt;</code> / <code>&lt;th&gt;</code> rows. Always or Never overrides the first row.</p>
+        </div>
+
+        <div class="options-sheet-group options-sheet-group--bordered">
+          <span class="options-sheet-subheading">Extraction</span>
+          <div class="options-content">
+            <label class="checkbox-label option-row">
+              <input type="checkbox" id="dropEmptyColumnsCheckbox">
+              <span class="checkmark"></span>
+              <span>Drop empty columns</span>
+            </label>
+            <label class="checkbox-label option-row">
+              <input type="checkbox" id="fillMergedCellsCheckbox">
+              <span class="checkmark"></span>
+              <span>Repeat merged cells</span>
+            </label>
+            <label class="checkbox-label option-row">
+              <input type="checkbox" id="includeHiddenCheckbox">
+              <span class="checkmark"></span>
+              <span>Include hidden tables</span>
+            </label>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div id="patternBuilderContent" class="modal-sheet" role="dialog" aria-modal="true" aria-labelledby="patternPanelTitle">
+      <div class="modal-sheet-content">
+        <div class="preferences-header">
+          <h3 id="patternPanelTitle">Save URL Pattern</h3>
+          <button type="button" id="closePatternBtn" class="close-btn" aria-label="Close pattern builder">&times;</button>
+        </div>
+
+        <div class="pattern-sheet-body">
+          <div class="current-url">
+            <span class="url-label">Click segments to wildcard (<code>*</code>)</span>
+            <div id="urlSegments" class="url-segments"></div>
+          </div>
+
+          <div class="pattern-preview">
+            <span class="url-label">Preview</span>
+            <code id="patternDisplay"></code>
+          </div>
+        </div>
+
+        <div class="preferences-footer pattern-actions">
+          <button type="button" id="resetPatternBtn" class="secondary-btn">Reset</button>
+          <button type="button" id="savePatternBtn" class="primary-btn-small">Save Pattern</button>
+        </div>
+      </div>
+    </div>
 
     <div id="preferencesPanel" class="preferences-panel" role="dialog" aria-modal="true" aria-labelledby="prefsPanelTitle">
       <div class="preferences-panel-content">
