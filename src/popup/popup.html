@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html>
+<html lang="en">
 <head>
   <meta charset="utf-8">
   <title>Table2MD</title>
@@ -8,24 +8,34 @@
 <body>
   <div class="popup">
     <header class="header">
-      <h1 class="title">Table2MD</h1>
-      <p class="subtitle">Table to Markdown</p>
+      <div class="brand">
+        <img src="logo.svg" alt="" class="brand-logo" width="22" height="22">
+        <h1 class="title">Table2MD</h1>
+      </div>
+      <span id="currentDomainBadge" class="domain-badge" hidden></span>
     </header>
 
     <main class="main">
-      <div id="status" class="status"></div>
+      <div id="status" class="status" role="status" aria-live="polite"></div>
 
-      <div id="tableList" class="table-list">
+      <section id="tableList" class="table-list" aria-label="Detected tables">
         <div class="table-list-header">
-          <label class="checkbox-label">
-            <input type="checkbox" id="selectAllCheckbox">
-            <span class="checkmark"></span>
-            <span>Select All</span>
-          </label>
-          <div class="table-list-header-actions">
+          <div class="col-check">
+            <label class="checkbox-label" title="Select or deselect all tables">
+              <input type="checkbox" id="selectAllCheckbox" aria-label="Select all tables">
+              <span class="checkmark"></span>
+            </label>
+          </div>
+          <div class="col-heading">
+            <span class="col-label">Table</span>
             <span id="selectionCounter" class="selection-counter"></span>
+          </div>
+          <div class="col-size">
+            <span class="col-label">R×C</span>
+          </div>
+          <div class="col-action">
             <button type="button" id="refreshTablesBtn" class="refresh-btn" aria-label="Refresh tables" title="Refresh tables">
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <polyline points="23 4 23 10 17 10"/>
                 <polyline points="1 20 1 14 7 14"/>
                 <path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/>
@@ -34,123 +44,176 @@
           </div>
         </div>
         <div id="preview" class="preview-list"></div>
-      </div>
+      </section>
 
-      <div id="savePreferenceSection" class="save-preference-section">
-        <h3 id="savePrefHeading" class="section-heading clickable">
-          Save selection for
-          <svg class="heading-chevron" width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
-            <path d="M7 10l5 5 5-5z"/>
+      <section id="savePreferenceSection" class="save-preference-section">
+        <button type="button" id="savePrefHeading" class="section-heading clickable">
+          <span class="section-heading-label">Save selection for</span>
+          <svg class="heading-chevron" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <polyline points="6 9 12 15 18 9"/>
           </svg>
-        </h3>
+        </button>
         <div class="save-pref-content">
           <div class="pref-buttons-row">
-          <button id="saveDomainBtn" class="secondary-btn-half">This domain</button>
-          <button id="togglePatternBuilder" class="secondary-btn-half toggle-pattern-btn">
-            Custom URL pattern
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
-              <path d="M7 10l5 5 5-5z"/>
-            </svg>
-          </button>
-        </div>
-
-        <div id="patternBuilderContent" class="pattern-builder-content">
-          <div class="current-url">
-            <span class="url-label">Click segments to convert to wildcard (*)</span>
-            <div id="urlSegments" class="url-segments"></div>
+            <button type="button" id="saveDomainBtn" class="secondary-btn-half">This domain</button>
+            <button type="button" id="togglePatternBuilder" class="secondary-btn-half toggle-pattern-btn">
+              <span>URL pattern</span>
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polyline points="6 9 12 15 18 9"/>
+              </svg>
+            </button>
           </div>
 
-          <div class="pattern-preview">
-            <span class="url-label">Pattern preview:</span>
-            <code id="patternDisplay"></code>
-          </div>
+          <div id="patternBuilderContent" class="pattern-builder-content">
+            <div class="current-url">
+              <span class="url-label">Click segments to wildcard (<code>*</code>)</span>
+              <div id="urlSegments" class="url-segments"></div>
+            </div>
 
-          <div class="pattern-actions">
-            <button id="resetPatternBtn" class="secondary-btn">Reset</button>
-            <button id="savePatternBtn" class="primary-btn-small">Save Pattern</button>
+            <div class="pattern-preview">
+              <span class="url-label">Preview</span>
+              <code id="patternDisplay"></code>
+            </div>
+
+            <div class="pattern-actions">
+              <button type="button" id="resetPatternBtn" class="secondary-btn">Reset</button>
+              <button type="button" id="savePatternBtn" class="primary-btn-small">Save Pattern</button>
+            </div>
           </div>
         </div>
+      </section>
+
+      <section id="optionsSection" class="options-section">
+        <button type="button" id="optionsHeading" class="section-heading clickable" aria-expanded="false">
+          <span class="section-heading-label">Extraction options</span>
+          <svg class="heading-chevron" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <polyline points="6 9 12 15 18 9"/>
+          </svg>
+        </button>
+        <div class="options-content">
+          <label class="checkbox-label option-row">
+            <input type="checkbox" id="dropEmptyColumnsCheckbox">
+            <span class="checkmark"></span>
+            <span>Drop empty columns</span>
+          </label>
+          <label class="checkbox-label option-row">
+            <input type="checkbox" id="fillMergedCellsCheckbox">
+            <span class="checkmark"></span>
+            <span>Repeat merged cells</span>
+          </label>
+          <label class="checkbox-label option-row">
+            <input type="checkbox" id="includeHiddenCheckbox">
+            <span class="checkmark"></span>
+            <span>Include hidden tables</span>
+          </label>
         </div>
-      </div>
+      </section>
 
       <div class="preferences-section">
-        <button id="managePrefsBtn" class="link-btn">Manage saved preferences</button>
+        <button type="button" id="managePrefsBtn" class="link-btn">
+          <span>Saved preferences</span>
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <polyline points="9 18 15 12 9 6"/>
+          </svg>
+        </button>
       </div>
     </main>
 
     <footer class="footer">
       <div class="export-options">
-        <label class="checkbox-label export-option-label">
-          <input type="checkbox" id="firstRowIsHeaderCheckbox" checked>
-          <span class="checkmark"></span>
-          <span>First row is header</span>
-        </label>
+        <span class="export-option-label">Header row</span>
+        <div id="headerModeGroup" class="segmented-control" role="group" aria-label="First row header mode">
+          <button type="button" class="segmented-btn active" data-header-mode="auto" aria-pressed="true">Auto</button>
+          <button type="button" class="segmented-btn" data-header-mode="always" aria-pressed="false">Always</button>
+          <button type="button" class="segmented-btn" data-header-mode="never" aria-pressed="false">Never</button>
+        </div>
       </div>
       <div class="footer-toolbar">
         <div class="copy-button-wrapper">
-          <button id="copyBtn" class="primary-btn copy-btn-main" disabled aria-label="Copy selected tables" aria-haspopup="true" aria-expanded="false">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <button type="button" id="copyBtn" class="secondary-btn-action copy-btn-main" disabled aria-label="Copy selected tables" aria-haspopup="true" aria-expanded="false">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <rect x="9" y="9" width="13" height="13" rx="2" ry="2"/>
               <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>
             </svg>
             <span class="btn-text">Copy</span>
-            <svg class="dropdown-arrow" width="12" height="12" viewBox="0 0 24 24" fill="currentColor">
-              <path d="M7 10l5 5 5-5z"/>
+            <svg class="dropdown-arrow" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <polyline points="18 15 12 9 6 15"/>
             </svg>
           </button>
           <div id="copyDropdown" class="copy-dropdown" role="menu" aria-label="Copy format options">
-            <button id="copyMarkdownBtn" class="copy-dropdown-item" role="menuitem" data-format="markdown">
-              <span class="format-name">Markdown</span>
-              <span class="format-desc">All tables combined</span>
+            <button type="button" id="copyMarkdownBtn" class="copy-dropdown-item" role="menuitem" data-format="markdown">
+              <span class="format-row">
+                <span class="format-name">Markdown</span>
+                <span class="format-ext">.md</span>
+              </span>
+              <span class="format-desc">All selected tables</span>
             </button>
-            <button id="copyCsvBtn" class="copy-dropdown-item" role="menuitem" data-format="csv">
-              <span class="format-name">CSV</span>
-              <span class="format-desc">All tables combined</span>
+            <button type="button" id="copyCsvBtn" class="copy-dropdown-item" role="menuitem" data-format="csv">
+              <span class="format-row">
+                <span class="format-name">CSV</span>
+                <span class="format-ext">.csv</span>
+              </span>
+              <span class="format-desc">All selected tables</span>
             </button>
           </div>
         </div>
         <div class="download-button-wrapper">
-          <button id="downloadBtn" class="primary-btn download-btn-main" disabled aria-label="Download selected tables" aria-haspopup="true" aria-expanded="false">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <button type="button" id="downloadBtn" class="primary-btn download-btn-main" disabled aria-label="Download selected tables" aria-haspopup="true" aria-expanded="false">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
               <polyline points="7 10 12 15 17 10"/>
               <line x1="12" y1="15" x2="12" y2="3"/>
             </svg>
             <span class="btn-text">Download</span>
-            <svg class="dropdown-arrow" width="12" height="12" viewBox="0 0 24 24" fill="currentColor">
-              <path d="M7 10l5 5 5-5z"/>
+            <svg class="dropdown-arrow" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <polyline points="18 15 12 9 6 15"/>
             </svg>
           </button>
           <div id="downloadDropdown" class="download-dropdown" role="menu" aria-label="Download format options">
-            <button id="downloadMarkdownBtn" class="download-dropdown-item" role="menuitem" data-format="markdown">
-              <span class="format-name">Markdown</span>
-              <span class="format-desc">.md file</span>
+            <button type="button" id="downloadMarkdownBtn" class="download-dropdown-item" role="menuitem" data-format="markdown">
+              <span class="format-row">
+                <span class="format-name">Markdown</span>
+                <span class="format-ext">.md</span>
+              </span>
+              <span class="format-desc">Save as file</span>
             </button>
-            <button id="downloadCsvBtn" class="download-dropdown-item" role="menuitem" data-format="csv">
-              <span class="format-name">CSV</span>
-              <span class="format-desc">.csv file</span>
+            <button type="button" id="downloadCsvBtn" class="download-dropdown-item" role="menuitem" data-format="csv">
+              <span class="format-row">
+                <span class="format-name">CSV</span>
+                <span class="format-ext">.csv</span>
+              </span>
+              <span class="format-desc">UTF-8 Excel-ready</span>
+            </button>
+            <button type="button" id="downloadXlsxBtn" class="download-dropdown-item" role="menuitem" data-format="xlsx">
+              <span class="format-row">
+                <span class="format-name">Excel</span>
+                <span class="format-ext">.xlsx</span>
+              </span>
+              <span class="format-desc">Grouped row shading</span>
             </button>
           </div>
         </div>
       </div>
     </footer>
 
-    <div id="preferencesPanel" class="preferences-panel">
+    <div id="preferencesPanel" class="preferences-panel" role="dialog" aria-modal="true" aria-labelledby="prefsPanelTitle">
       <div class="preferences-panel-content">
         <div class="preferences-header">
-          <h3>Saved Preferences</h3>
-          <button id="closePrefsBtn" class="close-btn">&times;</button>
+          <h3 id="prefsPanelTitle">Saved Preferences</h3>
+          <button type="button" id="closePrefsBtn" class="close-btn" aria-label="Close preferences">&times;</button>
         </div>
 
-        <div class="preferences-tabs">
-          <button id="domainPrefsTab" class="tab-btn active">By Domain</button>
-          <button id="patternPrefsTab" class="tab-btn">By Pattern</button>
+        <div class="preferences-tabs" role="tablist">
+          <button type="button" id="domainPrefsTab" class="tab-btn active" role="tab" aria-selected="true">By Domain</button>
+          <button type="button" id="patternPrefsTab" class="tab-btn" role="tab" aria-selected="false">By Pattern</button>
         </div>
 
         <div id="domainPrefsList" class="preferences-list"></div>
         <div id="patternPrefsList" class="preferences-list" style="display: none;"></div>
 
-        <button id="clearAllPrefsBtn" class="clear-btn">Clear All</button>
+        <div class="preferences-footer">
+          <button type="button" id="clearAllPrefsBtn" class="clear-btn">Clear All</button>
+        </div>
       </div>
     </div>
 
@@ -158,12 +221,12 @@
 
     <div id="ariaLiveRegion" class="visually-hidden" role="status" aria-live="polite" aria-atomic="true"></div>
 
-    <div id="confirmDialog" class="confirm-dialog">
+    <div id="confirmDialog" class="confirm-dialog" role="alertdialog" aria-modal="true" aria-labelledby="confirmMessage">
       <div class="confirm-dialog-content">
         <p id="confirmMessage" class="confirm-message"></p>
         <div class="confirm-actions">
-          <button id="confirmCancel" class="confirm-btn cancel">Cancel</button>
-          <button id="confirmOk" class="confirm-btn ok">Confirm</button>
+          <button type="button" id="confirmCancel" class="confirm-btn cancel">Cancel</button>
+          <button type="button" id="confirmOk" class="confirm-btn ok">Confirm</button>
         </div>
       </div>
     </div>

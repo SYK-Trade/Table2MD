@@ -4,6 +4,14 @@
  */
 
 import {
+  defaultChromeAPI,
+  StorageAPI,
+  TabsAPI,
+  ScriptingAPI,
+  ContentScriptClient,
+  type ExtractOptions
+} from './chrome-api.js';
+import {
   CONFIG,
   STORAGE_KEYS,
   extractDomain,
@@ -24,8 +32,16 @@ import {
   type SavedTableId,
   type TableData
 } from './utils.js';
+import { buildXlsx } from './xlsx.js';
+
+const storageApi = new StorageAPI(defaultChromeAPI);
+const tabsApi = new TabsAPI(defaultChromeAPI);
+const scriptingApi = new ScriptingAPI(defaultChromeAPI);
+const contentScriptClient = new ContentScriptClient(tabsApi, scriptingApi);
 
 type CopyFormat = 'markdown' | 'csv';
+type DownloadFormat = 'markdown' | 'csv' | 'xlsx';
+type HeaderMode = 'auto' | 'always' | 'never';
 
 // Global state
 let extractedTables: TableData[] = [];
@@ -33,6 +49,7 @@ let pageTitle = '';
 let selectedTables = new Set<string>();
 let currentDomain = '';
 let currentTabUrl = '';
+let headerMode: HeaderMode = 'auto';
 
 // Highlight failure tracking for error visibility
 let consecutiveHighlightFailures = 0;
@@ -170,60 +187,13 @@ function showConfirmDialog(message: string): Promise<boolean> {
 }
 
 /**
- * chrome.storage.sync.set that rejects when lastError is set (quota, etc.).
- */
-function setSyncStorage(items: Record<string, unknown>): Promise<void> {
-  return new Promise((resolve, reject) => {
-    chrome.storage.sync.set(items, () => {
-      if (chrome.runtime.lastError) {
-        reject(new Error(chrome.runtime.lastError.message));
-        return;
-      }
-      resolve();
-    });
-  });
-}
-
-/**
- * chrome.storage.sync.get that rejects when lastError is set.
- */
-function getSyncStorage(
-  keys: string | string[] | null
-): Promise<Record<string, unknown>> {
-  return new Promise((resolve, reject) => {
-    chrome.storage.sync.get(keys, (result) => {
-      if (chrome.runtime.lastError) {
-        reject(new Error(chrome.runtime.lastError.message));
-        return;
-      }
-      resolve(result ?? {});
-    });
-  });
-}
-
-/**
- * chrome.storage.sync.remove that rejects when lastError is set.
- */
-function removeSyncStorage(keys: string | string[]): Promise<void> {
-  return new Promise((resolve, reject) => {
-    chrome.storage.sync.remove(keys, () => {
-      if (chrome.runtime.lastError) {
-        reject(new Error(chrome.runtime.lastError.message));
-        return;
-      }
-      resolve();
-    });
-  });
-}
-
-/**
  * Saves preferences for a domain (fingerprint + heading + extract-order index).
  * @param domain - The domain to save preferences for
  * @param selectedIds - Set of selected table fingerprints
  */
 async function savePreferences(domain: string, selectedIds: Set<string>): Promise<void> {
   if (!domain) return;
-  await setSyncStorage({
+  await storageApi.set({
     [STORAGE_KEYS.PREFS(domain)]: toSavedTableRefs(selectedIds, extractedTables)
   });
 }
@@ -237,7 +207,7 @@ async function loadPreferences(domain: string): Promise<SavedTableId[] | null> {
   if (!domain) return null;
 
   const key = STORAGE_KEYS.PREFS(domain);
-  const result = await getSyncStorage(key);
+  const result = await storageApi.get(key);
   if (Object.prototype.hasOwnProperty.call(result, key)) {
     return (result[key] as SavedTableId[]) || [];
   }
@@ -245,38 +215,29 @@ async function loadPreferences(domain: string): Promise<SavedTableId[] | null> {
 }
 
 /**
- * Clears preferences for a domain.
+ * Clears preferences (and enabled flag) for a domain.
  * @param domain - The domain to clear preferences for
  */
 async function clearPreferences(domain: string): Promise<void> {
   if (!domain) return;
-  await removeSyncStorage(STORAGE_KEYS.PREFS(domain));
+  await storageApi.remove([
+    STORAGE_KEYS.PREFS(domain),
+    STORAGE_KEYS.PREFS_ENABLED(domain)
+  ]);
 }
 
 /**
- * Gets all domain preferences.
- * @returns Object mapping domains to their table ID arrays (fingerprints or legacy numbers)
- */
-async function getAllPreferences(): Promise<Record<string, SavedTableId[]>> {
-  const result = await getSyncStorage(null);
-  const prefs: Record<string, SavedTableId[]> = {};
-  Object.keys(result).forEach(key => {
-    if (key.startsWith(STORAGE_KEYS.PREFS_PREFIX)) {
-      const domain = key.replace(STORAGE_KEYS.PREFS_PREFIX, '');
-      prefs[domain] = result[key] as SavedTableId[];
-    }
-  });
-  return prefs;
-}
-
-/**
- * Clears all preferences (both domain and pattern).
+ * Clears all preferences (domain, enabled flags, and pattern).
  */
 async function clearAllPreferences(): Promise<void> {
-  const result = await getSyncStorage(null);
-  const keysToRemove = Object.keys(result).filter(key => key.startsWith(STORAGE_KEYS.PREFS_PREFIX));
+  const result = await storageApi.getAll();
+  const keysToRemove = Object.keys(result).filter(
+    key =>
+      key.startsWith(STORAGE_KEYS.PREFS_PREFIX) ||
+      key.startsWith(STORAGE_KEYS.PREFS_ENABLED_PREFIX)
+  );
   if (keysToRemove.length > 0) {
-    await removeSyncStorage(keysToRemove);
+    await storageApi.remove(keysToRemove);
   }
   await clearAllPatternPreferences();
 }
@@ -288,11 +249,12 @@ async function clearAllPreferences(): Promise<void> {
  */
 async function savePrefsEnabled(domain: string, enabled: boolean): Promise<void> {
   if (!domain) return;
-  await setSyncStorage({ [STORAGE_KEYS.PREFS_ENABLED(domain)]: enabled });
+  await storageApi.set({ [STORAGE_KEYS.PREFS_ENABLED(domain)]: enabled });
 }
 
 /**
  * Loads whether preferences are enabled for a domain.
+ * Defaults to true when unset so saved domain prefs without an explicit flag remain active.
  * @param domain - The domain
  * @returns Whether preferences are enabled
  */
@@ -300,8 +262,8 @@ async function loadPrefsEnabled(domain: string): Promise<boolean> {
   if (!domain) return false;
 
   const key = STORAGE_KEYS.PREFS_ENABLED(domain);
-  const result = await getSyncStorage(key);
-  return result[key] === undefined ? false : (result[key] as boolean);
+  const result = await storageApi.get(key);
+  return result[key] === undefined ? true : Boolean(result[key]);
 }
 
 // ===== URL Pattern Preference Functions =====
@@ -311,7 +273,7 @@ async function loadPrefsEnabled(domain: string): Promise<boolean> {
  * @returns Array of pattern preferences
  */
 async function loadAllPatternPreferences(): Promise<PatternPreference[]> {
-  const result = await getSyncStorage(STORAGE_KEYS.PATTERN_PREFS);
+  const result = await storageApi.get(STORAGE_KEYS.PATTERN_PREFS);
   return (result[STORAGE_KEYS.PATTERN_PREFS] as PatternPreference[]) || [];
 }
 
@@ -339,7 +301,7 @@ async function savePatternPreferences(pattern: string, domain: string, tableIds:
     allPrefs.push(prefData);
   }
 
-  await setSyncStorage({ [STORAGE_KEYS.PATTERN_PREFS]: allPrefs });
+  await storageApi.set({ [STORAGE_KEYS.PATTERN_PREFS]: allPrefs });
 }
 
 /**
@@ -349,14 +311,14 @@ async function savePatternPreferences(pattern: string, domain: string, tableIds:
 async function deletePatternPreferences(pattern: string): Promise<void> {
   const allPrefs = await loadAllPatternPreferences();
   const filtered = allPrefs.filter(p => p.pattern !== pattern);
-  await setSyncStorage({ [STORAGE_KEYS.PATTERN_PREFS]: filtered });
+  await storageApi.set({ [STORAGE_KEYS.PATTERN_PREFS]: filtered });
 }
 
 /**
  * Clears all pattern preferences.
  */
 async function clearAllPatternPreferences(): Promise<void> {
-  await setSyncStorage({ [STORAGE_KEYS.PATTERN_PREFS]: [] });
+  await storageApi.set({ [STORAGE_KEYS.PATTERN_PREFS]: [] });
 }
 
 // ===== Pattern Builder UI Functions =====
@@ -477,18 +439,23 @@ async function loadPreferencesList(): Promise<void> {
   const domainList = getElementById('domainPrefsList');
   const patternList = getElementById('patternPrefsList');
 
-  let domainPrefs: Record<string, SavedTableId[]>;
-  let patternPrefs: PatternPreference[];
+  let allStorage: Record<string, unknown>;
   try {
-    [domainPrefs, patternPrefs] = await Promise.all([
-      getAllPreferences(),
-      loadAllPatternPreferences()
-    ]);
+    allStorage = await storageApi.getAll();
   } catch (error) {
     const message = (error as Error).message || 'Could not load preferences.';
     showNotification(`Could not load preferences: ${message}`, 'error');
     return;
   }
+
+  const domainPrefs: Record<string, SavedTableId[]> = {};
+  Object.keys(allStorage).forEach(key => {
+    if (key.startsWith(STORAGE_KEYS.PREFS_PREFIX)) {
+      const domain = key.replace(STORAGE_KEYS.PREFS_PREFIX, '');
+      domainPrefs[domain] = allStorage[key] as SavedTableId[];
+    }
+  });
+  const patternPrefs = (allStorage[STORAGE_KEYS.PATTERN_PREFS] as PatternPreference[]) || [];
 
   // Render domain prefs
   const domains = Object.keys(domainPrefs);
@@ -502,8 +469,41 @@ async function loadPreferencesList(): Promise<void> {
     domainList.textContent = '';
     domains.forEach(domain => {
       const count = domainPrefs[domain].length;
+      const enabledKey = STORAGE_KEYS.PREFS_ENABLED(domain);
+      const isEnabled = allStorage[enabledKey] === undefined ? true : Boolean(allStorage[enabledKey]);
+
       const item = document.createElement('div');
-      item.className = 'preference-item';
+      item.className = isEnabled ? 'preference-item' : 'preference-item preference-item--disabled';
+
+      const toggleLabel = document.createElement('label');
+      toggleLabel.className = 'checkbox-label pref-toggle-label';
+      toggleLabel.title = isEnabled ? 'Disable saved preferences for this domain' : 'Enable saved preferences for this domain';
+
+      const toggleInput = document.createElement('input');
+      toggleInput.type = 'checkbox';
+      toggleInput.checked = isEnabled;
+      toggleInput.setAttribute('aria-label', `Enable preferences for ${domain}`);
+
+      const toggleCheckmark = document.createElement('span');
+      toggleCheckmark.className = 'checkmark';
+
+      toggleInput.addEventListener('change', async () => {
+        const nextEnabled = toggleInput.checked;
+        try {
+          await savePrefsEnabled(domain, nextEnabled);
+          item.classList.toggle('preference-item--disabled', !nextEnabled);
+          toggleLabel.title = nextEnabled
+            ? 'Disable saved preferences for this domain'
+            : 'Enable saved preferences for this domain';
+        } catch (error) {
+          toggleInput.checked = !nextEnabled;
+          const message = (error as Error).message || 'Could not update preference.';
+          showNotification(`Could not update preference: ${message}`, 'error');
+        }
+      });
+
+      toggleLabel.appendChild(toggleInput);
+      toggleLabel.appendChild(toggleCheckmark);
 
       const domainSpan = document.createElement('span');
       domainSpan.className = 'domain-name';
@@ -519,6 +519,7 @@ async function loadPreferencesList(): Promise<void> {
       clearBtn.dataset.domain = domain;
       clearBtn.textContent = 'Clear';
 
+      item.appendChild(toggleLabel);
       item.appendChild(domainSpan);
       item.appendChild(countSpan);
       item.appendChild(clearBtn);
@@ -550,10 +551,8 @@ async function loadPreferencesList(): Promise<void> {
       domainSpan.textContent = pref.domain;
 
       const countSpan = document.createElement('span');
+      countSpan.className = 'prefs-count';
       countSpan.textContent = `${pref.tables.length} table(s)`;
-
-      metaDiv.appendChild(domainSpan);
-      metaDiv.appendChild(countSpan);
 
       const deleteBtn = document.createElement('button');
       deleteBtn.className = 'clear-pref-btn';
@@ -561,9 +560,12 @@ async function loadPreferencesList(): Promise<void> {
       deleteBtn.dataset.pattern = pref.pattern;
       deleteBtn.textContent = 'Delete';
 
+      metaDiv.appendChild(domainSpan);
+      metaDiv.appendChild(countSpan);
+      metaDiv.appendChild(deleteBtn);
+
       item.appendChild(patternDiv);
       item.appendChild(metaDiv);
-      item.appendChild(deleteBtn);
       patternList.appendChild(item);
     });
   }
@@ -589,81 +591,44 @@ async function loadPreferencesList(): Promise<void> {
 }
 
 /**
- * Sends a message to a tab with optional timeout.
- * @param tabId - The tab ID
- * @param message - The message to send
- * @param timeout - Optional timeout in milliseconds
- * @returns Promise that resolves with the response
+ * Reads the active extraction option checkboxes for the content script.
  */
-function sendMessageToTab(tabId: number, message: unknown, timeout: number = CONFIG.SEND_MESSAGE_TIMEOUT): Promise<unknown> {
-  return new Promise((resolve, reject) => {
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    try {
-      chrome.tabs.sendMessage(tabId, message, (response) => {
-        if (timer) clearTimeout(timer);
-        if (chrome.runtime.lastError) {
-          reject(new Error(chrome.runtime.lastError.message));
-        } else {
-          resolve(response);
-        }
-      });
-    } catch (err) {
-      if (timer) clearTimeout(timer);
-      reject(err);
-    }
-    // optional timeout
-    if (timeout > 0) {
-      timer = setTimeout(() => reject(new Error('sendMessage timeout')), timeout);
-    }
-  });
-}
+function getExtractOptions(): ExtractOptions {
+  const dropEmptyColumns = (
+    document.getElementById('dropEmptyColumnsCheckbox') as HTMLInputElement | null
+  )?.checked ?? false;
+  const fillMergedCells = (
+    document.getElementById('fillMergedCellsCheckbox') as HTMLInputElement | null
+  )?.checked ?? false;
+  const includeHidden = (
+    document.getElementById('includeHiddenCheckbox') as HTMLInputElement | null
+  )?.checked ?? false;
 
-/**
- * Ensures the content script is injected and ready.
- * @param tabId - The tab ID
- * @returns true if the content script is ready
- */
-async function ensureContentScript(tabId: number): Promise<boolean> {
-  const tryPing = async (): Promise<boolean> => {
-    await sendMessageToTab(tabId, { action: 'ping' }, CONFIG.PING_TIMEOUT);
-    return true;
+  return {
+    dropEmptyColumns,
+    fillMergedCells,
+    includeHidden,
+    stitchSplitTables: true
   };
-
-  const hasListener = await tryPing().catch(() => false);
-  if (hasListener) {
-    return true;
-  }
-
-  try {
-    await chrome.scripting.executeScript({
-      target: { tabId },
-      files: ['content.js']
-    });
-  } catch {
-    // ignore; we'll re-ping below
-  }
-
-  await new Promise(resolve => setTimeout(resolve, CONFIG.INJECTION_DELAY));
-  return await tryPing().catch(() => false);
 }
 
 /**
- * Reads the "First row is header" checkbox.
- * When checked, per-table auto-detect applies (no global override).
- * When unchecked, force all tables to treat the first row as data.
+ * Reads the 3-state "Header row" mode control (Auto / Always / Never).
+ * - 'auto': use each table's detected `firstRowIsHeader`
+ * - 'always': force every table to treat its first row as a header
+ * - 'never': force every table to treat its first row as data
  */
 function getMarkdownFormatOptions(): { firstRowIsHeader?: boolean } | undefined {
-  const checkbox = document.getElementById('firstRowIsHeaderCheckbox') as HTMLInputElement | null;
-  if (!checkbox) return undefined;
-  // Unchecked → force no header; checked → leave per-table detection
-  return checkbox.checked ? undefined : { firstRowIsHeader: false };
+  if (headerMode === 'always') return { firstRowIsHeader: true };
+  if (headerMode === 'never') return { firstRowIsHeader: false };
+  return undefined;
 }
 
 /**
  * Downloads the selected tables as a file in the specified format.
- * @param format - The format to download (markdown or csv)
+ * @param format - The format to download (markdown, csv, or xlsx)
  */
-function downloadFile(format: CopyFormat): void {
+function downloadFile(format: DownloadFormat): void {
   if (selectedTables.size === 0) {
     return;
   }
@@ -671,22 +636,35 @@ function downloadFile(format: CopyFormat): void {
   const selectedTablesData = extractedTables.filter(table => selectedTables.has(table.id));
   const sanitizedName = sanitizeFilename(pageTitle, CONFIG.MAX_FILENAME_LENGTH);
 
-  let content: string;
-  let mimeType: string;
+  let blob: Blob;
   let extension: string;
 
   if (format === 'markdown') {
-    content = formatToMarkdown(selectedTablesData, getMarkdownFormatOptions());
-    mimeType = 'text/markdown';
+    const content = formatToMarkdown(selectedTablesData, getMarkdownFormatOptions());
+    blob = new Blob([content], { type: 'text/markdown;charset=utf-8' });
     extension = 'md';
-  } else {
+  } else if (format === 'csv') {
     const csvTables = formatToCSV(selectedTablesData, getMarkdownFormatOptions());
-    content = csvTables.join('\n\n');
-    mimeType = 'text/csv';
+    // Prepend UTF-8 BOM so Excel opens CJK/RTL/accented text cleanly.
+    const content = '\uFEFF' + csvTables.join('\n\n');
+    blob = new Blob([content], { type: 'text/csv;charset=utf-8' });
     extension = 'csv';
+  } else {
+    const extractOpts = getExtractOptions();
+    const bytes = buildXlsx(selectedTablesData, {
+      ...getMarkdownFormatOptions(),
+      fillMergedCells: extractOpts.fillMergedCells
+    });
+    const arrayBuffer = bytes.buffer.slice(
+      bytes.byteOffset,
+      bytes.byteOffset + bytes.byteLength
+    ) as ArrayBuffer;
+    blob = new Blob([arrayBuffer], {
+      type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+    });
+    extension = 'xlsx';
   }
 
-  const blob = new Blob([content], { type: mimeType });
   const url = URL.createObjectURL(blob);
 
   const a = document.createElement('a');
@@ -858,7 +836,10 @@ function announceToScreenReader(message: string): void {
  * @returns Object containing the tab and extracted tables
  */
 async function loadTableData(): Promise<{ tab: chrome.tabs.Tab; tables: TableData[] }> {
-  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+  const tab = await tabsApi.getActiveTab();
+  if (!tab) {
+    throw new Error('No active tab found');
+  }
   pageTitle = tab.title || 'tables';
   currentTabUrl = tab.url || '';
   currentDomain = extractDomain(tab.url || '');
@@ -867,28 +848,45 @@ async function loadTableData(): Promise<{ tab: chrome.tabs.Tab; tables: TableDat
     throw new Error('Cannot extract tables from browser pages');
   }
 
-  const ready = await ensureContentScript(tab.id!);
+  const ensureReady = () =>
+    contentScriptClient.ensureContentScriptInjected(
+      tab.id!,
+      'content.js',
+      CONFIG.PING_TIMEOUT,
+      CONFIG.INJECTION_DELAY
+    );
+
+  const ready = await ensureReady();
   if (!ready) {
     throw new Error('Content script not available');
   }
 
-  let response: unknown;
+  const extractOptions = getExtractOptions();
+  let response: { tables: unknown[] };
   try {
-    response = await sendMessageToTab(tab.id!, { action: 'extractTables' });
+    response = await contentScriptClient.extractTables(
+      tab.id!,
+      CONFIG.SEND_MESSAGE_TIMEOUT,
+      extractOptions
+    );
   } catch (err) {
     const msg = (err as Error).message;
     if (msg.includes('Receiving end does not exist') ||
         msg.includes('Could not establish connection') ||
         msg.includes('sendMessage timeout')) {
-      const retryReady = await ensureContentScript(tab.id!);
+      const retryReady = await ensureReady();
       if (!retryReady) throw err;
-      response = await sendMessageToTab(tab.id!, { action: 'extractTables' });
+      response = await contentScriptClient.extractTables(
+        tab.id!,
+        CONFIG.SEND_MESSAGE_TIMEOUT,
+        extractOptions
+      );
     } else {
       throw err;
     }
   }
 
-  return { tab, tables: (response as { tables?: TableData[] }).tables || [] };
+  return { tab, tables: (response.tables as TableData[]) || [] };
 }
 
 /**
@@ -915,12 +913,13 @@ async function loadSavedPreferences(
   ]);
 
   const patternMatch = matchPatternPreferences(currentTabUrl, patternPrefs);
+  const effectiveDomainPrefs = prefsEnabled ? domainPrefs : null;
 
   // Resolve domain and pattern sources separately, then union. Concatenating
   // first used to drop legacy numeric ids when mixed with fingerprints.
   // A matching pattern with tables: [] is select-none, not "no pattern."
   const mergedPreferences = mergePreferenceSources(
-    domainPrefs,
+    effectiveDomainPrefs,
     { matched: patternMatch.matched, ids: patternMatch.tables },
     currentTables
   );
@@ -934,6 +933,27 @@ async function loadSavedPreferences(
 }
 
 /**
+ * Updates the compact domain/source badge in the popup header.
+ */
+function updateDomainBadge(): void {
+  const badge = document.getElementById('currentDomainBadge');
+  if (!badge) return;
+
+  if (currentDomain) {
+    badge.textContent = currentDomain;
+    badge.title = currentDomain;
+    badge.hidden = false;
+  } else if (currentTabUrl.toLowerCase().startsWith('file://')) {
+    badge.textContent = 'local file';
+    badge.title = currentTabUrl;
+    badge.hidden = false;
+  } else {
+    badge.textContent = '';
+    badge.hidden = true;
+  }
+}
+
+/**
  * Creates a table preview element.
  * @param table - The table data
  * @param tabId - The tab ID for message handling
@@ -941,8 +961,12 @@ async function loadSavedPreferences(
  * @returns Object containing the table div and checkbox
  */
 function createTablePreviewElement(table: TableData, tabId: number, savedPreferences: Set<string> | null): { tableDiv: HTMLDivElement; checkbox: HTMLInputElement } {
+  const isChecked = (savedPreferences !== null)
+    ? savedPreferences.has(table.id)
+    : true;
+
   const tableDiv = document.createElement('div');
-  tableDiv.className = 'table-preview';
+  tableDiv.className = isChecked ? 'table-preview' : 'table-preview table-preview--unchecked';
   tableDiv.dataset.tableId = table.id;
 
   const label = document.createElement('label');
@@ -951,10 +975,9 @@ function createTablePreviewElement(table: TableData, tabId: number, savedPrefere
   const checkbox = document.createElement('input');
   checkbox.type = 'checkbox';
   checkbox.className = 'table-checkbox';
-  checkbox.checked = (savedPreferences !== null)
-    ? savedPreferences.has(table.id)
-    : true;
+  checkbox.checked = isChecked;
   checkbox.dataset.tableId = table.id;
+  checkbox.setAttribute('aria-label', `Select ${table.heading}`);
 
   const checkmark = document.createElement('span');
   checkmark.className = 'checkmark';
@@ -968,13 +991,18 @@ function createTablePreviewElement(table: TableData, tabId: number, savedPrefere
   const heading = document.createElement('div');
   heading.className = 'table-heading';
   heading.textContent = table.heading;
+  heading.title = table.heading;
 
-  const rows = document.createElement('div');
-  rows.className = 'table-rows';
-  rows.textContent = `${table.data.length} rows`;
+  const rowCount = table.data.length;
+  const colCount = rowCount > 0 ? Math.max(...table.data.map(r => r.length), 0) : 0;
+  const dims = document.createElement('div');
+  dims.className = 'table-rows';
+  dims.textContent = `${rowCount}×${colCount}`;
+  dims.title = `${rowCount} row${rowCount !== 1 ? 's' : ''}, ${colCount} column${colCount !== 1 ? 's' : ''}`;
+  dims.setAttribute('aria-label', dims.title);
 
   infoDiv.appendChild(heading);
-  infoDiv.appendChild(rows);
+  infoDiv.appendChild(dims);
 
   tableDiv.appendChild(label);
   tableDiv.appendChild(infoDiv);
@@ -986,6 +1014,7 @@ function createTablePreviewElement(table: TableData, tabId: number, savedPrefere
     } else {
       selectedTables.delete(table.id);
     }
+    tableDiv.classList.toggle('table-preview--unchecked', !target.checked);
     updateSelectAllCheckbox();
     updateSelectionCounter();
   });
@@ -998,7 +1027,7 @@ function createTablePreviewElement(table: TableData, tabId: number, savedPrefere
   });
 
   tableDiv.addEventListener('mouseenter', () => {
-    sendMessageToTab(tabId, { action: 'flashTable', tableId: table.id }, CONFIG.FLASH_TIMEOUT)
+    contentScriptClient.flashTable(tabId, table.id, CONFIG.FLASH_TIMEOUT)
       .catch(() => {
         consecutiveHighlightFailures++;
         if (consecutiveHighlightFailures >= 3 && !highlightFailureNotificationShown) {
@@ -1009,7 +1038,7 @@ function createTablePreviewElement(table: TableData, tabId: number, savedPrefere
   });
 
   tableDiv.addEventListener('mouseleave', () => {
-    sendMessageToTab(tabId, { action: 'unflashTable', tableId: table.id }, CONFIG.FLASH_TIMEOUT)
+    contentScriptClient.unflashTable(tabId, table.id, CONFIG.FLASH_TIMEOUT)
       .catch(() => {
         consecutiveHighlightFailures++;
         if (consecutiveHighlightFailures >= 3 && !highlightFailureNotificationShown) {
@@ -1027,6 +1056,9 @@ function createTablePreviewElement(table: TableData, tabId: number, savedPrefere
  */
 function setupSaveDomainButton(): void {
   const btn = getElementByIdTyped<HTMLButtonElement>('saveDomainBtn');
+  const defaultLabel = btn.textContent?.trim() || 'This domain';
+  let resetTimer: ReturnType<typeof setTimeout> | undefined;
+
   btn.addEventListener('click', async () => {
     if (!currentDomain) return;
     if (!canPersistDomainSelection(extractedTables.length)) {
@@ -1037,8 +1069,10 @@ function setupSaveDomainButton(): void {
       await savePrefsEnabled(currentDomain, true);
       await savePreferences(currentDomain, selectedTables);
       btn.textContent = 'Saved!';
-      setTimeout(() => {
-        btn.textContent = 'Save domain';
+      if (resetTimer) clearTimeout(resetTimer);
+      resetTimer = setTimeout(() => {
+        btn.textContent = defaultLabel;
+        resetTimer = undefined;
       }, 1500);
     } catch (error) {
       const message = (error as Error).message || 'Could not save preferences.';
@@ -1103,6 +1137,7 @@ async function extractTables(): Promise<void> {
   try {
     const { tab, tables } = await loadTableData();
     extractedTables = tables;
+    updateDomainBadge();
 
     if (refreshBtnEl) refreshBtnEl.disabled = false;
 
@@ -1110,6 +1145,7 @@ async function extractTables(): Promise<void> {
       statusDiv.textContent = 'No tables found on this page.';
       statusDiv.className = 'status warning';
       tableList.classList.add('visible');
+      (document.querySelector('.footer') as HTMLElement).classList.remove('visible');
       savePreferenceSection.hidden = true;
       saveDomainBtn.disabled = true;
       return;
@@ -1194,6 +1230,7 @@ async function extractTables(): Promise<void> {
     }
 
   } catch (error) {
+    updateDomainBadge();
     const msg = (error as Error).message || '';
     const isExtractTransport =
       msg.includes('Receiving end does not exist') ||
@@ -1231,7 +1268,8 @@ function updateSelectionCounter(): void {
   const counter = getElementById('selectionCounter');
   const count = selectedTables.size;
   const total = extractedTables.length;
-  counter.textContent = `tables selected: ${count}/${total}`;
+  counter.textContent = `${count} / ${total}`;
+  counter.title = `${count} of ${total} tables selected`;
 
   const copyBtn = getElementByIdTyped<HTMLButtonElement>('copyBtn');
   const downloadBtn = getElementByIdTyped<HTMLButtonElement>('downloadBtn');
@@ -1255,6 +1293,40 @@ document.addEventListener('DOMContentLoaded', async () => {
     savePreferenceSection.classList.toggle('visible');
   });
 
+  // Setup collapsible extraction options section and live re-extract toggles
+  const optionsHeading = document.getElementById('optionsHeading');
+  const optionsSection = document.getElementById('optionsSection');
+  if (optionsHeading && optionsSection) {
+    optionsHeading.addEventListener('click', () => {
+      const isVisible = optionsSection.classList.toggle('visible');
+      optionsHeading.setAttribute('aria-expanded', String(isVisible));
+    });
+  }
+
+  ['dropEmptyColumnsCheckbox', 'fillMergedCellsCheckbox', 'includeHiddenCheckbox'].forEach(id => {
+    const input = document.getElementById(id) as HTMLInputElement | null;
+    if (input) {
+      input.addEventListener('change', () => {
+        void extractTables();
+      });
+    }
+  });
+
+  // Setup 3-state header row mode control
+  const headerButtons = document.querySelectorAll<HTMLButtonElement>('#headerModeGroup .segmented-btn');
+  headerButtons.forEach(btn => {
+    btn.addEventListener('click', () => {
+      const mode = btn.dataset.headerMode as HeaderMode | undefined;
+      if (mode !== 'auto' && mode !== 'always' && mode !== 'never') return;
+      headerMode = mode;
+      headerButtons.forEach(other => {
+        const isActive = other === btn;
+        other.classList.toggle('active', isActive);
+        other.setAttribute('aria-pressed', String(isActive));
+      });
+    });
+  });
+
   await extractTables();
 
   // Copy button toggle handler
@@ -1268,6 +1340,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   const downloadDropdown = getElementById('downloadDropdown');
   const downloadMarkdownBtn = getElementByIdTyped<HTMLButtonElement>('downloadMarkdownBtn');
   const downloadCsvBtn = getElementByIdTyped<HTMLButtonElement>('downloadCsvBtn');
+  const downloadXlsxBtn = getElementByIdTyped<HTMLButtonElement>('downloadXlsxBtn');
 
   copyBtn.addEventListener('click', () => {
     if (copyBtn.disabled) return;
@@ -1311,6 +1384,13 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
   });
 
+  downloadXlsxBtn.addEventListener('click', () => {
+    closeDownloadDropdown();
+    if (selectedTables.size > 0) {
+      downloadFile('xlsx');
+    }
+  });
+
   // Click outside to close dropdowns
   document.addEventListener('click', (e) => {
     const clickInCopyDropdown = copyDropdown.contains(e.target as Node);
@@ -1347,6 +1427,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       const checkbox = checkboxEl as HTMLInputElement;
       const tableId = checkbox.dataset.tableId!;
       checkbox.checked = checked;
+      checkbox.closest('.table-preview')?.classList.toggle('table-preview--unchecked', !checked);
       if (checked) {
         selectedTables.add(tableId);
       } else {
@@ -1398,15 +1479,23 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   // Tab switching for preferences panel
   getElementById('domainPrefsTab').addEventListener('click', () => {
-    getElementById('domainPrefsTab').classList.add('active');
-    getElementById('patternPrefsTab').classList.remove('active');
+    const domainTab = getElementById('domainPrefsTab');
+    const patternTab = getElementById('patternPrefsTab');
+    domainTab.classList.add('active');
+    domainTab.setAttribute('aria-selected', 'true');
+    patternTab.classList.remove('active');
+    patternTab.setAttribute('aria-selected', 'false');
     getElementById('domainPrefsList').style.display = 'block';
     getElementById('patternPrefsList').style.display = 'none';
   });
 
   getElementById('patternPrefsTab').addEventListener('click', () => {
-    getElementById('patternPrefsTab').classList.add('active');
-    getElementById('domainPrefsTab').classList.remove('active');
+    const domainTab = getElementById('domainPrefsTab');
+    const patternTab = getElementById('patternPrefsTab');
+    patternTab.classList.add('active');
+    patternTab.setAttribute('aria-selected', 'true');
+    domainTab.classList.remove('active');
+    domainTab.setAttribute('aria-selected', 'false');
     getElementById('patternPrefsList').style.display = 'block';
     getElementById('domainPrefsList').style.display = 'none';
   });
@@ -1415,17 +1504,15 @@ document.addEventListener('DOMContentLoaded', async () => {
   // Note: This is a best-effort cleanup. The popup lifecycle is short, and highlights
   // will naturally clear when the user navigates away or interacts with the page.
   window.addEventListener('beforeunload', () => {
-    // Synchronously send message without waiting for response
-    // Chrome will clean up the message channel when popup closes
-    chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
-      if (tabs[0]?.id && tabs[0].url && isValidTabUrl(tabs[0].url)) {
-        chrome.tabs.sendMessage(tabs[0].id, { action: 'clearAllHighlights' }, () => {
-          // Suppress errors about closed message channel
-          if (chrome.runtime.lastError) {
-            // Ignore - popup is closing anyway
-          }
+    // Best-effort cleanup when the popup closes; suppress closed-channel errors.
+    tabsApi.getActiveTab().then((tab) => {
+      if (tab?.id && tab.url && isValidTabUrl(tab.url)) {
+        contentScriptClient.clearHighlights(tab.id).catch(() => {
+          // Ignore - popup is closing anyway
         });
       }
+    }).catch(() => {
+      // Ignore - popup is closing anyway
     });
   });
 });

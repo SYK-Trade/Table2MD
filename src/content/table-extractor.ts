@@ -11,6 +11,133 @@ export const CONFIG = {
 } as const;
 
 /**
+ * Options controlling DOM table extraction fidelity and filtering.
+ */
+export interface ExtractOptions {
+  /** Include hidden tables/rows/cells (`display:none`, `hidden`, `aria-hidden`). Default: false. */
+  includeHidden?: boolean;
+  /** Repeat origin cell text into covered `colspan`/`rowspan` slots. Default: false. */
+  fillMergedCells?: boolean;
+  /** Drop columns that are empty across every row (header + body). Default: false. */
+  dropEmptyColumns?: boolean;
+  /** Horizontally stitch 1x2 wrapper tables holding paired label + data nested tables. Default: true. */
+  stitchSplitTables?: boolean;
+  /** Infer values for icon-only columns strictly when all body cells in that column have empty text. Default: true. */
+  inferIconColumns?: boolean;
+}
+
+/** Semantic dialog/popover containers that bound backward heading searches. */
+const HEADING_BOUNDARY_SELECTOR =
+  'dialog, [role="dialog"], [role="alertdialog"], [aria-modal="true"], [popover]';
+
+/**
+ * Finds the nearest semantic dialog/popover boundary containing `table`.
+ * When `includeHidden` is true and `table` sits inside a hidden wrapper,
+ * returns that outermost hidden wrapper so it does not steal outside headings.
+ */
+function findHeadingBoundary(
+  table: HTMLTableElement,
+  includeHidden = false
+): Element | null {
+  const semantic = table.closest(HEADING_BOUNDARY_SELECTOR);
+  if (semantic) return semantic;
+
+  if (includeHidden) {
+    let outermostHidden: Element | null = null;
+    let curr: Element | null = table.parentElement;
+    while (curr && curr !== table.ownerDocument?.documentElement) {
+      if (isHiddenElement(curr)) {
+        outermostHidden = curr;
+      }
+      curr = curr.parentElement;
+    }
+    return outermostHidden;
+  }
+
+  return null;
+}
+
+/**
+ * Per-pass memoization caches so `getComputedStyle` and cell text collection
+ * run at most once per element during a single extraction call.
+ */
+interface ExtractContext {
+  selfHidden: WeakMap<Element, boolean>;
+  ancestorHidden: WeakMap<Element, boolean>;
+  cellText: WeakMap<HTMLElement, string>;
+}
+
+function createExtractContext(): ExtractContext {
+  return {
+    selfHidden: new WeakMap<Element, boolean>(),
+    ancestorHidden: new WeakMap<Element, boolean>(),
+    cellText: new WeakMap<HTMLElement, string>()
+  };
+}
+
+/**
+ * True when `el` or any ancestor up to `documentElement` is hidden.
+ * Optional caches memoize results within a single extraction pass.
+ */
+export function isElementOrAncestorHidden(
+  el: Element,
+  ancestorCache?: WeakMap<Element, boolean>,
+  selfCache?: WeakMap<Element, boolean>
+): boolean {
+  const chain: Element[] = [];
+  let curr: Element | null = el;
+  let result = false;
+
+  while (curr) {
+    if (ancestorCache?.has(curr)) {
+      result = ancestorCache.get(curr) ?? false;
+      break;
+    }
+    chain.push(curr);
+    if (isHiddenElement(curr, selfCache)) {
+      result = true;
+      break;
+    }
+    curr = curr.parentElement;
+  }
+
+  if (ancestorCache) {
+    for (const node of chain) {
+      ancestorCache.set(node, result);
+    }
+  }
+  return result;
+}
+
+/**
+ * Returns rows that should participate in extraction (filtering hidden `<tr>`
+ * elements unless `includeHidden` is true).
+ */
+function getVisibleRows(
+  table: HTMLTableElement,
+  includeHidden = false,
+  ctx?: ExtractContext
+): HTMLTableRowElement[] {
+  const rows = Array.from(table.rows);
+  if (includeHidden) return rows;
+  return rows.filter(row => !isHiddenElement(row, ctx?.selfHidden));
+}
+
+/**
+ * Returns cells in a row that should participate in extraction (filtering
+ * hidden `<td>`/`<th>` elements unless `includeHidden` is true).
+ */
+function getVisibleCells(
+  row: HTMLTableRowElement,
+  includeHidden = false,
+  ctx?: ExtractContext
+): HTMLTableCellElement[] {
+  const cells = Array.from(row.cells);
+  if (includeHidden) return cells;
+  return cells.filter(cell => !isHiddenElement(cell, ctx?.selfHidden));
+}
+
+/**
  * HTML colspan IDL limit (and a sane cap for rowspan). Browsers clamp
  * cell.colSpan / cell.rowSpan; extract must too or a huge span hangs the
  * content-script message and invents phantom rows/columns.
@@ -29,12 +156,21 @@ export function buildHeadingCache(): Element[] {
 
 /**
  * Finds the closest heading that precedes or contains a table element.
- * Uses the cached heading list for performance.
+ * Respects dialog/popover boundaries and skips hidden headings by default.
  * @param table - The table element
  * @param headings - Cached array of heading elements
+ * @param options - Extraction options (e.g., includeHidden)
  * @returns The closest heading element, or null if none found
  */
-export function findClosestHeading(table: HTMLTableElement, headings: Element[]): Element | null {
+export function findClosestHeading(
+  table: HTMLTableElement,
+  headings: Element[],
+  options?: ExtractOptions,
+  ctx?: ExtractContext
+): Element | null {
+  const includeHidden = options?.includeHidden ?? false;
+  const boundary = findHeadingBoundary(table, includeHidden);
+  const localCtx = ctx ?? createExtractContext();
   let closestHeading: Element | null = null;
 
   for (let i = headings.length - 1; i >= 0; i--) {
@@ -44,6 +180,25 @@ export function findClosestHeading(table: HTMLTableElement, headings: Element[])
     // A heading in table N must not title table N+1.
     if (heading.closest('table')) {
       continue;
+    }
+
+    if (boundary) {
+      // Never escape a dialog/popover/hidden container to steal an outside heading.
+      if (!boundary.contains(heading)) {
+        continue;
+      }
+    } else {
+      // Never let a dialog/popover heading title a regular page table.
+      if (heading.closest(HEADING_BOUNDARY_SELECTOR)) {
+        continue;
+      }
+      // Skip headings hidden by display:none / visibility:hidden / hidden / aria-hidden.
+      if (
+        !includeHidden &&
+        isElementOrAncestorHidden(heading, localCtx.ancestorHidden, localCtx.selfHidden)
+      ) {
+        continue;
+      }
     }
 
     // If table is inside heading, return the heading
@@ -107,26 +262,45 @@ const BLOCK_CELL_TAGS = new Set([
  * Checks attributes and inline/computed style. Detached nodes still honor
  * `hidden`, `aria-hidden`, and inline `display`/`visibility`.
  */
-function isHiddenElement(el: Element): boolean {
-  if (el.getAttribute('aria-hidden') === 'true') return true;
-  if (el instanceof HTMLElement) {
-    if (el.hidden) return true;
-    if (el instanceof HTMLInputElement && el.type === 'hidden') return true;
-    const inline = el.style;
-    if (inline.display === 'none' || inline.visibility === 'hidden') return true;
-    const view = el.ownerDocument?.defaultView;
-    if (view && el.isConnected) {
-      try {
-        const computed = view.getComputedStyle(el);
-        if (computed.display === 'none' || computed.visibility === 'hidden') {
-          return true;
+function isHiddenElement(el: Element, cache?: WeakMap<Element, boolean>): boolean {
+  if (cache?.has(el)) {
+    return cache.get(el) ?? false;
+  }
+
+  let hidden = false;
+  if (el.getAttribute('aria-hidden') === 'true') {
+    hidden = true;
+  } else if (el instanceof HTMLElement) {
+    if (el.hidden) {
+      hidden = true;
+    } else if (el instanceof HTMLInputElement && el.type === 'hidden') {
+      hidden = true;
+    } else {
+      const inline = el.style;
+      if (inline.display === 'none' || inline.visibility === 'hidden' || inline.visibility === 'collapse') {
+        hidden = true;
+      } else {
+        const view = el.ownerDocument?.defaultView;
+        if (view && el.isConnected) {
+          try {
+            const computed = view.getComputedStyle(el);
+            if (
+              computed.display === 'none' ||
+              computed.visibility === 'hidden' ||
+              computed.visibility === 'collapse'
+            ) {
+              hidden = true;
+            }
+          } catch {
+            // getComputedStyle can throw on some detached / foreign documents
+          }
         }
-      } catch {
-        // getComputedStyle can throw on some detached / foreign documents
       }
     }
   }
-  return false;
+
+  cache?.set(el, hidden);
+  return hidden;
 }
 
 /**
@@ -134,7 +308,11 @@ function isHiddenElement(el: Element): boolean {
  * (they are extracted as separate document entries). Script/style/hidden
  * nodes are ignored; images use alt/title; form controls use `.value`.
  */
-function collectVisibleCellText(node: Node): string {
+function collectVisibleCellText(
+  node: Node,
+  selfHiddenCache?: WeakMap<Element, boolean>,
+  ignoreSelfHidden = false
+): string {
   if (node.nodeType === Node.TEXT_NODE) {
     return node.textContent ?? '';
   }
@@ -148,7 +326,7 @@ function collectVisibleCellText(node: Node): string {
   if (tag === 'TABLE' || IGNORED_CELL_TAGS.has(tag)) {
     return '';
   }
-  if (isHiddenElement(el)) {
+  if (!ignoreSelfHidden && isHiddenElement(el, selfHiddenCache)) {
     return '';
   }
   if (tag === 'BR' || tag === 'HR') {
@@ -158,9 +336,26 @@ function collectVisibleCellText(node: Node): string {
     const img = el as HTMLImageElement;
     return img.alt || img.title || '';
   }
+  if (tag.toUpperCase() === 'SVG') {
+    const ariaLabel = el.getAttribute('aria-label');
+    if (ariaLabel) return ariaLabel;
+    const titleEl = el.querySelector('title');
+    return titleEl?.textContent ?? '';
+  }
   if (tag === 'INPUT') {
     const input = el as HTMLInputElement;
-    if (input.type === 'checkbox' || input.type === 'radio') {
+    const type = (input.type || '').toLowerCase();
+    // Skip non-data action controls (e.g. Exit / Log In / Apply Filter buttons in overlays)
+    if (
+      type === 'button' ||
+      type === 'submit' ||
+      type === 'reset' ||
+      type === 'image' ||
+      type === 'hidden'
+    ) {
+      return '';
+    }
+    if (type === 'checkbox' || type === 'radio') {
       return input.checked ? (input.value ?? '') : '';
     }
     return input.value ?? '';
@@ -171,7 +366,15 @@ function collectVisibleCellText(node: Node): string {
 
   let text = '';
   for (const child of Array.from(el.childNodes)) {
-    text += collectVisibleCellText(child);
+    // Propagate ignoreSelfHidden so visibility:hidden on a table/cell doesn't wipe text when includeHidden=true
+    text += collectVisibleCellText(child, selfHiddenCache, ignoreSelfHidden);
+  }
+
+  if (!text.trim() && (el.getAttribute('role') || '').toLowerCase().trim() === 'img') {
+    const label = el.getAttribute('aria-label') || el.getAttribute('title');
+    if (label) {
+      return BLOCK_CELL_TAGS.has(tag) ? ` ${label} ` : label;
+    }
   }
 
   if (BLOCK_CELL_TAGS.has(tag)) {
@@ -186,36 +389,67 @@ function collectVisibleCellText(node: Node): string {
  * ignored; images use alt/title; form controls use their value. Nested tables
  * are skipped so parent cells do not smash child table text.
  */
-function getCellText(cell: HTMLElement): string {
-  return normalizeText(collectVisibleCellText(cell));
+function getCellText(
+  cell: HTMLElement,
+  includeHidden = false,
+  ctx?: ExtractContext
+): string {
+  if (!includeHidden && ctx?.cellText.has(cell)) {
+    return ctx.cellText.get(cell) ?? '';
+  }
+  const text = normalizeText(
+    collectVisibleCellText(cell, ctx?.selfHidden, includeHidden)
+  );
+  if (!includeHidden) {
+    ctx?.cellText.set(cell, text);
+  }
+  return text;
 }
 
 /**
- * True when a row has at least one cell with visible text.
+ * True when a row has at least one visible cell with visible text.
  */
-function rowHasVisibleText(row: HTMLTableRowElement): boolean {
-  return Array.from(row.cells).some(cell => getCellText(cell).length > 0);
+function rowHasVisibleText(
+  row: HTMLTableRowElement,
+  includeHidden = false,
+  ctx?: ExtractContext
+): boolean {
+  return getVisibleCells(row, includeHidden, ctx).some(
+    cell => getCellText(cell, includeHidden, ctx).length > 0
+  );
 }
 
 /**
- * How many leading rows form the header block (for multi-row thead merge).
- * Prefer explicit <thead>; otherwise count leading all-<th> rows.
- * Empty rows are ignored so a blank <thead> row does not pull body rows
- * into the merge. A table that is entirely all-<th> is treated as a single
- * header row so a one-column th-list is not collapsed to 1×1.
+ * Returns the set of visible rows that belong to the table's header block.
+ * Shared across `countHeaderRows` and `extractTableData` so hidden `<thead>`
+ * rows (e.g. responsive mobile headers) never pull body rows into merging.
  */
-export function countHeaderRows(table: HTMLTableElement): number {
-  const rows = Array.from(table.rows);
+function getHeaderRowSet(
+  table: HTMLTableElement,
+  visibleRows: HTMLTableRowElement[],
+  includeHidden = false,
+  ctx?: ExtractContext
+): Set<HTMLTableRowElement> {
+  const headerSet = new Set<HTMLTableRowElement>();
   const thead = table.tHead;
-  let count = 0;
+
   if (thead && thead.rows.length > 0) {
-    count = Array.from(thead.rows).filter(rowHasVisibleText).length;
+    const theadVisible = Array.from(thead.rows).filter(
+      row => includeHidden || !isHiddenElement(row, ctx?.selfHidden)
+    );
+    for (const row of theadVisible) {
+      if (rowHasVisibleText(row, includeHidden, ctx)) {
+        headerSet.add(row);
+      }
+    }
   } else {
-    for (const row of rows) {
-      const cells = Array.from(row.cells);
+    for (const row of visibleRows) {
+      const cells = getVisibleCells(row, includeHidden, ctx);
       if (cells.length === 0) continue;
       if (cells.every(cell => cell.tagName === 'TH')) {
-        if (rowHasVisibleText(row)) count += 1;
+        if (rowHasVisibleText(row, includeHidden, ctx)) {
+          headerSet.add(row);
+        }
       } else {
         break;
       }
@@ -223,11 +457,34 @@ export function countHeaderRows(table: HTMLTableElement): number {
   }
 
   // Entirely all-<th> (with or without <thead>) is a list, not a stacked header.
-  const nonEmpty = rows.filter(rowHasVisibleText).length;
-  if (count > 1 && count === nonEmpty) {
-    return 1;
+  const nonEmpty = visibleRows.filter(row => rowHasVisibleText(row, includeHidden, ctx));
+  if (headerSet.size > 1 && headerSet.size === nonEmpty.length) {
+    const firstHeader = visibleRows.find(row => headerSet.has(row));
+    headerSet.clear();
+    if (firstHeader) {
+      headerSet.add(firstHeader);
+    }
   }
-  return count;
+
+  return headerSet;
+}
+
+/**
+ * How many leading visible rows form the header block (for multi-row thead merge).
+ * Prefer explicit <thead>; otherwise count leading all-<th> rows.
+ * Hidden and empty rows are ignored so responsive duplicate headers or blank
+ * <thead> rows do not corrupt column names or pull body rows into the merge.
+ * A table that is entirely all-<th> is treated as a single header row so a
+ * one-column th-list is not collapsed to 1×1.
+ */
+export function countHeaderRows(
+  table: HTMLTableElement,
+  options?: ExtractOptions
+): number {
+  const includeHidden = options?.includeHidden ?? false;
+  const ctx = createExtractContext();
+  const visibleRows = getVisibleRows(table, includeHidden, ctx);
+  return getHeaderRowSet(table, visibleRows, includeHidden, ctx).size;
 }
 
 /**
@@ -262,52 +519,87 @@ export function mergeHeaderRows(rows: string[][], headerRowCount: number): strin
 }
 
 /**
- * Extracts data from a table element into a rectangular grid.
- * Expands colspan/rowspan: value at origin, empty strings for covered cells.
- * Merges multi-row headers into one label row.
- * Uses row.cells so nested tables are not flattened into the parent row.
- * @param table - The table element to extract data from
- * @returns 2D array of cell contents (rows x columns)
+ * 0-indexed inclusive rectangular span for a merged cell (`rowspan`/`colspan`).
  */
-export function extractTableData(table: HTMLTableElement): string[][] {
-  const tableRows = Array.from(table.rows);
-  if (tableRows.length === 0) return [];
+export interface CellMerge {
+  s: { r: number; c: number };
+  e: { r: number; c: number };
+}
+
+/**
+ * Expands a table's visible rows into a rectangular grid without dropping
+ * empty rows or merging headers. Used by `extractTableData` and split-pane
+ * table stitching (which needs raw row indices to stay aligned).
+ */
+function expandRawTableGrid(
+  table: HTMLTableElement,
+  options?: ExtractOptions,
+  ctx?: ExtractContext
+): {
+  grid: string[][];
+  headerRowFlags: boolean[];
+  merges: CellMerge[];
+  cellGrid: (HTMLTableCellElement | null)[][];
+} {
+  const includeHidden = options?.includeHidden ?? false;
+  const fillMergedCells = options?.fillMergedCells ?? false;
+  const localCtx = ctx ?? createExtractContext();
+  const tableRows = getVisibleRows(table, includeHidden, localCtx);
+  if (tableRows.length === 0) {
+    return { grid: [], headerRowFlags: [], merges: [], cellGrid: [] };
+  }
+
+  const headerSet = getHeaderRowSet(table, tableRows, includeHidden, localCtx);
 
   // Sparse grid: undefined = unclaimed, string = claimed (value or '')
-  const grid: (string | undefined)[][] = [];
+  const sparse: (string | undefined)[][] = [];
+  const sparseCells: (HTMLTableCellElement | null)[][] = [];
+  const headerFlags: boolean[] = [];
+  const merges: CellMerge[] = [];
 
   for (let rowIndex = 0; rowIndex < tableRows.length; rowIndex++) {
-    if (!grid[rowIndex]) {
-      grid[rowIndex] = [];
+    if (!sparse[rowIndex]) {
+      sparse[rowIndex] = [];
+      sparseCells[rowIndex] = [];
     }
-
     const row = tableRows[rowIndex];
-    const cells = Array.from(row.cells);
+    headerFlags[rowIndex] = headerSet.has(row);
+    const cells = getVisibleCells(row, includeHidden, localCtx);
     let colIndex = 0;
 
     for (const cell of cells) {
       // Skip slots already claimed by a previous rowspan
-      while (grid[rowIndex][colIndex] !== undefined) {
+      while (sparse[rowIndex][colIndex] !== undefined) {
         colIndex++;
       }
 
       const colspan = parseSpan(cell.getAttribute('colspan'));
       // Browsers do not invent rows for excess rowspan; clamp to remaining
-      // <tr>s so a 2-row table with rowspan="10" stays 2 rows.
+      // visible rows so a 2-row table with rowspan="10" stays 2 rows.
       const rowspan = parseSpan(
         cell.getAttribute('rowspan'),
         Math.min(MAX_CELL_SPAN, tableRows.length - rowIndex)
       );
-      const text = getCellText(cell);
+      const text = getCellText(cell, includeHidden, localCtx);
+
+      if (rowspan > 1 || colspan > 1) {
+        merges.push({
+          s: { r: rowIndex, c: colIndex },
+          e: { r: rowIndex + rowspan - 1, c: colIndex + colspan - 1 }
+        });
+      }
 
       for (let r = 0; r < rowspan; r++) {
         const targetRow = rowIndex + r;
-        if (!grid[targetRow]) {
-          grid[targetRow] = [];
+        if (!sparse[targetRow]) {
+          sparse[targetRow] = [];
+          sparseCells[targetRow] = [];
         }
         for (let c = 0; c < colspan; c++) {
-          // Value only at origin; covered cells are empty for a rectangular grid
-          grid[targetRow][colIndex + c] = r === 0 && c === 0 ? text : '';
+          const isOrigin = r === 0 && c === 0;
+          sparse[targetRow][colIndex + c] =
+            isOrigin || fillMergedCells ? text : '';
+          sparseCells[targetRow][colIndex + c] = isOrigin ? cell : null;
         }
       }
 
@@ -315,93 +607,669 @@ export function extractTableData(table: HTMLTableElement): string[][] {
     }
   }
 
-  // Drop trailing rows that never received any cells (defensive)
-  while (grid.length > 0 && grid[grid.length - 1].every(cell => cell === undefined)) {
-    grid.pop();
-  }
+  const maxCols = Math.max(...sparse.map(row => row.length), 0);
+  const grid: string[][] = [];
+  const headerRowFlags: boolean[] = [];
+  const cellGrid: (HTMLTableCellElement | null)[][] = [];
 
-  if (grid.length === 0) return [];
-
-  const maxCols = Math.max(...grid.map(row => row.length), 0);
-  const rows: string[][] = [];
-
-  for (const row of grid) {
+  for (let i = 0; i < sparse.length; i++) {
+    const row = sparse[i];
+    const cellRow = sparseCells[i];
     const normalized: string[] = [];
-    let hasContent = false;
+    const normalizedCells: (HTMLTableCellElement | null)[] = [];
     for (let c = 0; c < maxCols; c++) {
-      const value = row[c] ?? '';
-      if (value !== '') hasContent = true;
-      // undefined holes (malformed HTML) become empty strings
-      normalized.push(value === undefined ? '' : value);
+      normalized.push(row[c] ?? '');
+      normalizedCells.push(cellRow?.[c] ?? null);
     }
-    // Keep rows that had any defined cells originally (including all-empty covered rows)
-    if (row.some(cell => cell !== undefined) || hasContent) {
-      rows.push(normalized);
-    }
+    grid.push(normalized);
+    cellGrid.push(normalizedCells);
+    headerRowFlags.push(Boolean(headerFlags[i]));
   }
 
-  // Multi-row thead / stacked th labels → one Markdown header row
-  return mergeHeaderRows(rows, countHeaderRows(table));
+  return { grid, headerRowFlags, merges, cellGrid };
 }
 
 /**
- * First row that actually has cells. Empty `<tr></tr>` is skipped so it
- * cannot steal header detection from the first data row.
+ * Drops rows where every cell is empty/whitespace while keeping header count,
+ * merge coordinates, and origin cell references aligned with surviving rows.
+ */
+function dropAllEmptyRows(
+  grid: string[][],
+  headerRowFlags: boolean[],
+  rawMerges: CellMerge[] = [],
+  rawCellGrid: (HTMLTableCellElement | null)[][] = []
+): {
+  rows: string[][];
+  headerRowCount: number;
+  merges: CellMerge[];
+  cellGrid: (HTMLTableCellElement | null)[][];
+} {
+  const rows: string[][] = [];
+  const cellGrid: (HTMLTableCellElement | null)[][] = [];
+  const rowMap: number[] = new Array(grid.length).fill(-1);
+  let headerRowCount = 0;
+
+  for (let i = 0; i < grid.length; i++) {
+    const row = grid[i];
+    if (!row.some(cell => cell.trim().length > 0)) {
+      continue;
+    }
+    rowMap[i] = rows.length;
+    rows.push(row);
+    cellGrid.push(rawCellGrid[i] ?? new Array(row.length).fill(null));
+    if (headerRowFlags[i]) {
+      headerRowCount += 1;
+    }
+  }
+
+  const merges: CellMerge[] = [];
+  for (const merge of rawMerges) {
+    let firstRow = -1;
+    let lastRow = -1;
+    const endR = Math.min(merge.e.r, grid.length - 1);
+    for (let r = Math.max(0, merge.s.r); r <= endR; r++) {
+      const mapped = rowMap[r];
+      if (mapped !== -1) {
+        if (firstRow === -1) firstRow = mapped;
+        lastRow = mapped;
+      }
+    }
+    if (firstRow === -1) continue;
+    if (firstRow !== lastRow || merge.s.c !== merge.e.c) {
+      merges.push({
+        s: { r: firstRow, c: merge.s.c },
+        e: { r: lastRow, c: merge.e.c }
+      });
+    }
+  }
+
+  return { rows, headerRowCount, merges, cellGrid };
+}
+
+/**
+ * Remaps merge coordinates after multi-row headers are collapsed into row 0.
+ * - Drops merges fully inside a collapsed multi-row header (`headerRowCount > 1`).
+ * - Clamps any merge crossing header/body boundary to start at row 1 (body).
+ * - Preserves single-row header colspans when `headerRowCount <= 1`.
+ */
+function remapMergesForHeaderMerge(
+  merges: CellMerge[],
+  headerRowCount: number
+): CellMerge[] {
+  if (merges.length === 0 || headerRowCount <= 1) {
+    return merges;
+  }
+
+  const delta = headerRowCount - 1;
+  const remapped: CellMerge[] = [];
+
+  for (const merge of merges) {
+    if (merge.e.r < headerRowCount) {
+      continue;
+    }
+    const startR = merge.s.r < headerRowCount ? 1 : merge.s.r - delta;
+    const endR = merge.e.r - delta;
+    if (startR > endR) continue;
+    if (startR !== endR || merge.s.c !== merge.e.c) {
+      remapped.push({
+        s: { r: startR, c: merge.s.c },
+        e: { r: endR, c: merge.e.c }
+      });
+    }
+  }
+
+  return remapped;
+}
+
+/**
+ * Drops empty columns and remaps surviving merge column coordinates.
+ */
+function dropEmptyColumnsWithMerges(
+  rows: string[][],
+  skipFirstRow: boolean,
+  rawMerges: CellMerge[]
+): { rows: string[][]; merges: CellMerge[] } {
+  if (rows.length === 0) return { rows: [], merges: [] };
+  const colCount = Math.max(...rows.map(row => row.length), 0);
+  const checkRows = skipFirstRow && rows.length > 1 ? rows.slice(1) : rows;
+  const keptCols: number[] = [];
+  const colMap: number[] = new Array(colCount).fill(-1);
+
+  for (let c = 0; c < colCount; c++) {
+    if (checkRows.some(row => (row[c] ?? '').trim().length > 0)) {
+      colMap[c] = keptCols.length;
+      keptCols.push(c);
+    }
+  }
+
+  if (keptCols.length === 0) return { rows: [], merges: [] };
+
+  const merges: CellMerge[] = [];
+  for (const merge of rawMerges) {
+    let firstCol = -1;
+    let lastCol = -1;
+    const endC = Math.min(merge.e.c, colCount - 1);
+    for (let c = Math.max(0, merge.s.c); c <= endC; c++) {
+      const mapped = colMap[c];
+      if (mapped !== -1) {
+        if (firstCol === -1) firstCol = mapped;
+        lastCol = mapped;
+      }
+    }
+    if (firstCol === -1) continue;
+    if (merge.s.r !== merge.e.r || firstCol !== lastCol) {
+      merges.push({
+        s: { r: merge.s.r, c: firstCol },
+        e: { r: merge.e.r, c: lastCol }
+      });
+    }
+  }
+
+  return {
+    rows: rows.map(row => keptCols.map(c => row[c] ?? '')),
+    merges
+  };
+}
+
+/**
+ * Drops columns that are empty across every checked row.
+ * When `skipFirstRow` is true (i.e. row 0 is a header and body rows exist),
+ * checks only body rows so empty icon/action columns with text headers
+ * (e.g. "Alerts", "Detail", "Graph") are removed cleanly while preserving
+ * untitled data columns whose body has values (e.g. event title columns).
+ */
+export function dropEmptyColumnsFromGrid(
+  rows: string[][],
+  skipFirstRow = false
+): string[][] {
+  return dropEmptyColumnsWithMerges(rows, skipFirstRow, []).rows;
+}
+
+const EXCLUDED_ICON_TAGS = new Set([
+  'A',
+  'BUTTON',
+  'SCRIPT',
+  'STYLE',
+  'NOSCRIPT',
+  'TEMPLATE',
+  'TABLE'
+]);
+
+const SEMANTIC_VALUE_ATTRS = [
+  'data-impact',
+  'data-status',
+  'data-level',
+  'data-rating',
+  'data-priority',
+  'data-severity',
+  'data-state',
+  'data-trend',
+  'data-value',
+  'data-sort',
+  'aria-valuenow'
+] as const;
+
+/**
+ * Finds the single non-link, visible leaf icon element inside an empty cell.
+ * Returns null if there are zero or multiple distinct leaf elements so
+ * composite widgets (e.g. star clusters) are not misrepresented.
+ */
+function findSingleIconLeaf(
+  cell: HTMLTableCellElement,
+  includeHidden: boolean,
+  ctx?: ExtractContext
+): Element | null {
+  const leaves: Element[] = [];
+
+  const visit = (node: Element): void => {
+    const tag = node.tagName.toUpperCase();
+    if (EXCLUDED_ICON_TAGS.has(tag)) return;
+    if (!includeHidden && isHiddenElement(node, ctx?.selfHidden)) return;
+
+    if (tag === 'SVG' || tag === 'IMG' || node.children.length === 0) {
+      leaves.push(node);
+      return;
+    }
+
+    for (const child of Array.from(node.children)) {
+      visit(child);
+    }
+  };
+
+  for (const child of Array.from(cell.children)) {
+    visit(child);
+    if (leaves.length > 1) return null;
+  }
+
+  return leaves.length === 1 ? leaves[0] : null;
+}
+
+/**
+ * Strips the longest common prefix across distinct labels, trimmed back to a
+ * word separator (`-`, `_`, or space) so words are never cut mid-token.
+ * E.g. `['icon--ff-impact-gra', 'icon--ff-impact-ora']` -> `['gra', 'ora']`.
+ */
+function stripCommonPrefixAtSeparator(values: string[]): string[] {
+  const unique = Array.from(new Set(values.filter(Boolean)));
+  if (unique.length < 2) return values;
+
+  let lcp = unique[0];
+  for (let i = 1; i < unique.length; i++) {
+    const candidate = unique[i];
+    let len = 0;
+    const limit = Math.min(lcp.length, candidate.length);
+    while (len < limit && lcp[len] === candidate[len]) {
+      len++;
+    }
+    lcp = lcp.slice(0, len);
+    if (!lcp) break;
+  }
+
+  const lastSep = Math.max(
+    lcp.lastIndexOf('-'),
+    lcp.lastIndexOf('_'),
+    lcp.lastIndexOf(' ')
+  );
+  if (lastSep < 0) return values;
+
+  const prefix = lcp.slice(0, lastSep + 1);
+  if (unique.some(v => v.slice(prefix.length).trim().length === 0)) {
+    return values;
+  }
+  return values.map(v => (v.startsWith(prefix) ? v.slice(prefix.length).trim() : v));
+}
+
+function extractMediaStem(leaf: Element): string {
+  const tag = leaf.tagName.toUpperCase();
+  if (tag === 'SVG') {
+    const useEl = leaf.querySelector('use');
+    if (!useEl) return '';
+    const href = useEl.getAttribute('href') || useEl.getAttribute('xlink:href') || '';
+    const hashIdx = href.indexOf('#');
+    return hashIdx >= 0 ? href.slice(hashIdx + 1).trim() : '';
+  }
+  if (tag === 'IMG') {
+    const src = (leaf.getAttribute('src') || '').split(/[?#]/)[0];
+    const filename = src.slice(src.lastIndexOf('/') + 1);
+    const dotIdx = filename.lastIndexOf('.');
+    return (dotIdx > 0 ? filename.slice(0, dotIdx) : filename).trim();
+  }
+  return '';
+}
+
+function normalizeCssColorToHex(raw: string): string {
+  const trimmed = (raw || '').trim().toLowerCase();
+  if (!trimmed || trimmed === 'transparent' || trimmed === 'none') return '';
+  const match = trimmed.match(
+    /^rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)(?:\s*,\s*([\d.]+))?\s*\)$/
+  );
+  if (!match) return '';
+  if (match[4] !== undefined && Number(match[4]) === 0) return '';
+  const toHex = (n: string) => Math.max(0, Math.min(255, Number(n))).toString(16).padStart(2, '0');
+  return `#${toHex(match[1])}${toHex(match[2])}${toHex(match[3])}`;
+}
+
+function cleanPseudoContent(raw: string): string {
+  const trimmed = (raw || '').trim();
+  if (!trimmed || trimmed === 'none' || trimmed === 'normal' || trimmed === '""' || trimmed === "''") {
+    return '';
+  }
+  const unquoted = trimmed.replace(/^["']|["']$/g, '').trim();
+  // Skip icon-font Private Use Area glyphs
+  if (!unquoted || /[\uE000-\uF8FF]/.test(unquoted)) return '';
+  return unquoted;
+}
+
+function hasAtLeastTwoDistinct(values: string[]): boolean {
+  const distinct = new Set(values.filter(Boolean));
+  return distinct.size >= 2;
+}
+
+/**
+ * Infers values for a column whose body cells all have empty text.
+ * Runs tiers in priority order and returns the first signal producing >= 2
+ * distinct non-empty values across the column:
+ *   1. `title` / `aria-label` on empty non-link leaf elements
+ *   2. Semantic `data-*` / `aria-valuenow` attributes on cell or leaf
+ *   3. Class-token diffing on empty leaf elements (with separator-aware prefix strip)
+ *   4. SVG `<use href="#...">` fragment / `<img src>` filename stems
+ *   5. Computed `::before`/`::after` content, solid color/fill, or sprite position
+ */
+function inferColumnIconValues(
+  entries: Array<{ row: number; cell: HTMLTableCellElement }>,
+  includeHidden: boolean,
+  ctx?: ExtractContext
+): Map<number, string> | null {
+  if (entries.length < 2) return null;
+
+  const leaves = entries.map(entry => ({
+    row: entry.row,
+    cell: entry.cell,
+    leaf: findSingleIconLeaf(entry.cell, includeHidden, ctx)
+  }));
+
+  const buildResult = (rawValues: string[], stripPrefix = false): Map<number, string> => {
+    const finalValues = stripPrefix ? stripCommonPrefixAtSeparator(rawValues) : rawValues;
+    const map = new Map<number, string>();
+    for (let i = 0; i < leaves.length; i++) {
+      if (finalValues[i]) {
+        map.set(leaves[i].row, finalValues[i]);
+      }
+    }
+    return map;
+  };
+
+  // Tier 1: explicit title / aria-label on empty leaf elements (or cell itself)
+  const tier1 = leaves.map(({ cell, leaf }) => {
+    const fromLeaf = leaf
+      ? normalizeText(leaf.getAttribute('aria-label') || leaf.getAttribute('title'))
+      : '';
+    return fromLeaf || normalizeText(cell.getAttribute('aria-label') || cell.getAttribute('title'));
+  });
+  if (hasAtLeastTwoDistinct(tier1)) {
+    return buildResult(tier1);
+  }
+
+  // Tier 2: semantic data-* / aria-valuenow attributes on cell or leaf
+  for (const attr of SEMANTIC_VALUE_ATTRS) {
+    const values = leaves.map(({ cell, leaf }) => {
+      const fromLeaf = leaf ? normalizeText(leaf.getAttribute(attr)) : '';
+      return fromLeaf || normalizeText(cell.getAttribute(attr));
+    });
+    if (hasAtLeastTwoDistinct(values)) {
+      return buildResult(values);
+    }
+  }
+
+  // Tier 3: class-token diffing on empty leaf elements (never <td> classes)
+  const leafTokenLists = leaves.map(({ leaf }) => {
+    if (!leaf) return null;
+    const cls = (leaf.getAttribute('class') || '').trim();
+    if (!cls) return [];
+    return Array.from(new Set(cls.split(/\s+/).filter(Boolean)));
+  });
+  const nonEmptyLists = leafTokenLists.filter((list): list is string[] => list !== null && list.length > 0);
+  if (nonEmptyLists.length >= 2) {
+    const commonTokens = new Set<string>(nonEmptyLists[0]);
+    for (let i = 1; i < nonEmptyLists.length; i++) {
+      const current = new Set(nonEmptyLists[i]);
+      for (const token of Array.from(commonTokens)) {
+        if (!current.has(token)) {
+          commonTokens.delete(token);
+        }
+      }
+    }
+    const diffSignatures = leafTokenLists.map(list => {
+      if (!list || list.length === 0) return '';
+      return list.filter(token => !commonTokens.has(token)).sort().join(' ');
+    });
+    if (hasAtLeastTwoDistinct(diffSignatures)) {
+      return buildResult(diffSignatures, true);
+    }
+  }
+
+  // Tier 4: SVG <use href="#..."> or <img src> filename stems
+  const stems = leaves.map(({ leaf }) => (leaf ? extractMediaStem(leaf) : ''));
+  if (hasAtLeastTwoDistinct(stems)) {
+    return buildResult(stems, true);
+  }
+
+  // Tier 5: computed visual signals (only reached when Tiers 1-4 found nothing)
+  const sampleWin = leaves[0].cell.ownerDocument?.defaultView;
+  if (typeof sampleWin?.getComputedStyle === 'function') {
+    const computedEntries = leaves.map(({ leaf }) => {
+      if (!leaf) return null;
+      return {
+        leaf,
+        style: sampleWin.getComputedStyle(leaf),
+        before: sampleWin.getComputedStyle(leaf, '::before'),
+        after: sampleWin.getComputedStyle(leaf, '::after')
+      };
+    });
+
+    const pseudoValues = computedEntries.map(entry => {
+      if (!entry) return '';
+      return (
+        cleanPseudoContent(entry.before.content) ||
+        cleanPseudoContent(entry.after.content)
+      );
+    });
+    if (hasAtLeastTwoDistinct(pseudoValues)) {
+      return buildResult(pseudoValues);
+    }
+
+    const bgColors = computedEntries.map(entry =>
+      entry ? normalizeCssColorToHex(entry.style.backgroundColor) : ''
+    );
+    if (hasAtLeastTwoDistinct(bgColors)) {
+      return buildResult(bgColors);
+    }
+
+    const fills = computedEntries.map(entry => {
+      if (!entry || entry.leaf.tagName.toUpperCase() !== 'SVG') return '';
+      return normalizeCssColorToHex(entry.style.fill);
+    });
+    if (hasAtLeastTwoDistinct(fills)) {
+      return buildResult(fills);
+    }
+
+    const spritePositions = computedEntries.map(entry => {
+      if (!entry) return '';
+      const img = entry.style.backgroundImage;
+      if (!img || img === 'none') return '';
+      return (entry.style.backgroundPosition || '').trim();
+    });
+    if (hasAtLeastTwoDistinct(spritePositions)) {
+      const labelsByPos = new Map<string, string>();
+      const mapped = spritePositions.map(pos => {
+        if (!pos) return '';
+        let label = labelsByPos.get(pos);
+        if (!label) {
+          label = `icon-${labelsByPos.size + 1}`;
+          labelsByPos.set(pos, label);
+        }
+        return label;
+      });
+      return buildResult(mapped);
+    }
+  }
+
+  return null;
+}
+
+/**
+ * Fills empty-text icon-only columns in place.
+ * Strictly skips any column that has non-empty extracted text in any body cell.
+ */
+function inferEmptyIconColumns(
+  rows: string[][],
+  cellGrid: (HTMLTableCellElement | null)[][],
+  normalizedHeaderCount: number,
+  options?: ExtractOptions,
+  ctx?: ExtractContext
+): void {
+  if (options?.inferIconColumns === false || rows.length === 0) return;
+
+  const includeHidden = options?.includeHidden ?? false;
+  const bodyStartRow = normalizedHeaderCount > 0 ? 1 : 0;
+  if (bodyStartRow >= rows.length) return;
+
+  const colCount = rows[0]?.length ?? 0;
+
+  for (let c = 0; c < colCount; c++) {
+    let hasBodyText = false;
+    for (let r = bodyStartRow; r < rows.length; r++) {
+      if ((rows[r][c] ?? '').trim().length > 0) {
+        hasBodyText = true;
+        break;
+      }
+    }
+    // Strict gate: never run icon inference on a column that already has text
+    if (hasBodyText) continue;
+
+    const entries: Array<{ row: number; cell: HTMLTableCellElement }> = [];
+    for (let r = bodyStartRow; r < rows.length; r++) {
+      const cell = cellGrid[r]?.[c];
+      if (cell) {
+        entries.push({ row: r, cell });
+      }
+    }
+
+    const inferred = inferColumnIconValues(entries, includeHidden, ctx);
+    if (!inferred) continue;
+
+    for (const [rowIdx, value] of inferred.entries()) {
+      rows[rowIdx][c] = value;
+    }
+  }
+}
+
+/**
+ * Extracts table grid data along with surviving merged-cell coordinates.
+ */
+export function extractTableDataWithMerges(
+  table: HTMLTableElement,
+  options?: ExtractOptions,
+  ctx?: ExtractContext
+): { data: string[][]; merges: CellMerge[]; headerRowCount: number } {
+  const { grid, headerRowFlags, merges: rawMerges, cellGrid: rawCellGrid } =
+    expandRawTableGrid(table, options, ctx);
+  if (grid.length === 0) return { data: [], merges: [], headerRowCount: 0 };
+
+  const { rows, headerRowCount, merges: rowMerges, cellGrid } = dropAllEmptyRows(
+    grid,
+    headerRowFlags,
+    rawMerges,
+    rawCellGrid
+  );
+  if (rows.length === 0) return { data: [], merges: [], headerRowCount: 0 };
+
+  // Multi-row thead / stacked th labels → one Markdown header row
+  const merged = mergeHeaderRows(rows, headerRowCount);
+  const headerAdjustedMerges = remapMergesForHeaderMerge(rowMerges, headerRowCount);
+  const normalizedHeaderCount = headerRowCount > 0 ? 1 : 0;
+  const colCount = merged[0]?.length ?? 0;
+  const normalizedCellGrid: (HTMLTableCellElement | null)[][] = headerRowCount > 1
+    ? [new Array<HTMLTableCellElement | null>(colCount).fill(null), ...cellGrid.slice(headerRowCount)]
+    : cellGrid;
+
+  // Infer icon-only columns strictly on empty-text columns BEFORE dropEmptyColumns
+  inferEmptyIconColumns(merged, normalizedCellGrid, normalizedHeaderCount, options, ctx);
+
+  if (options?.dropEmptyColumns) {
+    const cleaned = dropEmptyColumnsWithMerges(
+      merged,
+      normalizedHeaderCount > 0,
+      headerAdjustedMerges
+    );
+    return {
+      data: cleaned.rows,
+      merges: cleaned.merges,
+      headerRowCount: normalizedHeaderCount
+    };
+  }
+  return {
+    data: merged,
+    merges: headerAdjustedMerges,
+    headerRowCount: normalizedHeaderCount
+  };
+}
+
+/**
+ * Extracts data from a table element into a rectangular grid.
+ * Expands colspan/rowspan (origin-only by default, or filled down when
+ * `fillMergedCells` is true), skips hidden rows/cells by default, drops
+ * all-empty spacer/borderfix rows, merges multi-row headers into one label
+ * row, and optionally removes all-empty columns.
+ * Uses row.cells so nested tables are not flattened into the parent row.
+ * @param table - The table element to extract data from
+ * @param options - Optional extraction flags
+ * @returns 2D array of cell contents (rows x columns)
+ */
+export function extractTableData(
+  table: HTMLTableElement,
+  options?: ExtractOptions,
+  ctx?: ExtractContext
+): string[][] {
+  return extractTableDataWithMerges(table, options, ctx).data;
+}
+
+/**
+ * First visible row that actually has visible text.
+ * Skips hidden rows, empty `<tr></tr>`, and blank spacer `<tr><td></td></tr>`
+ * so they cannot steal header detection from the first real row.
  */
 function firstRowWithCells(
-  rows: HTMLCollectionOf<HTMLTableRowElement>
+  rows: HTMLCollectionOf<HTMLTableRowElement> | HTMLTableRowElement[],
+  includeHidden = false,
+  ctx?: ExtractContext
 ): HTMLTableRowElement | null {
   for (let i = 0; i < rows.length; i++) {
-    if (rows[i].cells.length > 0) return rows[i];
+    const row = rows[i];
+    if (!includeHidden && isHiddenElement(row, ctx?.selfHidden)) continue;
+    if (rowHasVisibleText(row, includeHidden, ctx)) return row;
   }
   return null;
 }
 
 /**
- * Whether the first data row should be treated as a Markdown header row.
- * True if the table has a thead row with cells, or every cell in the first
- * non-empty row is th. Empty leading `<tr>` / empty-only thead are ignored
- * so Alice/30 stay body rows instead of becoming GFM column names.
+ * Whether the first visible data row should be treated as a Markdown header row.
+ * True if the table has a visible non-empty thead row, or every visible cell
+ * in the first non-empty visible row is th.
  * Mixed th/td first rows (row-header key/value tables) are not column headers.
  */
-export function detectFirstRowIsHeader(table: HTMLTableElement): boolean {
+export function detectFirstRowIsHeader(
+  table: HTMLTableElement,
+  options?: ExtractOptions,
+  ctx?: ExtractContext
+): boolean {
+  const includeHidden = options?.includeHidden ?? false;
+  const localCtx = ctx ?? createExtractContext();
   const thead = table.tHead;
-  if (thead && firstRowWithCells(thead.rows)) {
+  if (thead && firstRowWithCells(thead.rows, includeHidden, localCtx)) {
     return true;
   }
 
-  const firstRow = firstRowWithCells(table.rows);
+  const firstRow = firstRowWithCells(table.rows, includeHidden, localCtx);
   if (!firstRow) return false;
 
-  const cells = Array.from(firstRow.cells);
-  return cells.every(cell => cell.tagName === 'TH');
+  const cells = getVisibleCells(firstRow, includeHidden, localCtx);
+  return cells.length > 0 && cells.every(cell => cell.tagName === 'TH');
 }
 
 /**
  * True when every cell's visible text comes only from anchor tags (or is empty).
  * Used to detect single-row pure-link nav chrome without role=presentation.
  */
-export function isPureLinkRowTable(table: HTMLTableElement): boolean {
-  const rows = Array.from(table.rows);
+export function isPureLinkRowTable(
+  table: HTMLTableElement,
+  options?: ExtractOptions,
+  ctx?: ExtractContext
+): boolean {
+  const includeHidden = options?.includeHidden ?? false;
+  const rows = getVisibleRows(table, includeHidden, ctx);
   if (rows.length !== 1) return false;
 
-  const cells = Array.from(rows[0].cells);
+  const cells = getVisibleCells(rows[0], includeHidden, ctx);
   if (cells.length < 2) return false;
 
+  let anyLinkText = false;
   for (const cell of cells) {
     const clone = cell.cloneNode(true) as HTMLElement;
     clone.querySelectorAll('table').forEach(nested => nested.remove());
+    // Inspect links only outside nested tables so wrapper tables holding linked data tables are not misclassified as nav chrome
+    if (!anyLinkText) {
+      const anchors = clone.querySelectorAll('a');
+      if (Array.from(anchors).some(a => normalizeText(a.textContent))) {
+        anyLinkText = true;
+      }
+    }
     // Strip anchors and see if any non-link text remains
     clone.querySelectorAll('a').forEach(a => a.remove());
     const leftover = normalizeText(clone.textContent);
     if (leftover) return false;
   }
 
-  // At least one cell must have had link text (not all empty)
-  const anyLinkText = cells.some(cell => {
-    const anchors = cell.querySelectorAll('a');
-    return Array.from(anchors).some(a => normalizeText(a.textContent));
-  });
   return anyLinkText;
 }
 
@@ -420,7 +1288,8 @@ export function isAllEmptyGrid(tableData: string[][]): boolean {
  */
 export function shouldIncludeTable(
   table: HTMLTableElement,
-  tableData: string[][]
+  tableData: string[][],
+  options?: ExtractOptions
 ): boolean {
   const role = (table.getAttribute('role') || '').toLowerCase().trim();
   if (role === 'presentation' || role === 'none') {
@@ -435,7 +1304,7 @@ export function shouldIncludeTable(
   }
 
   // Single-row pure-link nav (footer/header chrome without role=presentation)
-  if (isPureLinkRowTable(table)) {
+  if (isPureLinkRowTable(table, options)) {
     return false;
   }
 
@@ -556,38 +1425,15 @@ export function getTableById(
 
 /**
  * Resolves a display heading for a table.
- * Priority: caption → aria-label → aria-labelledby → closest h1–h6 → Untitled Table.
+ * Priority: caption → aria-label → aria-labelledby → closest scoped h1–h6 → Untitled Table.
  */
 export function resolveTableHeading(
   table: HTMLTableElement,
-  headings: Element[]
+  headings: Element[],
+  options?: ExtractOptions
 ): string {
-  const caption = table.caption;
-  if (caption) {
-    const captionText = normalizeText(caption.textContent);
-    if (captionText) return captionText;
-  }
-
-  const ariaLabel = normalizeText(table.getAttribute('aria-label'));
-  if (ariaLabel) return ariaLabel;
-
-  const labelledBy = table.getAttribute('aria-labelledby');
-  if (labelledBy) {
-    const ids = labelledBy.trim().split(/\s+/).filter(Boolean);
-    const parts: string[] = [];
-    for (const id of ids) {
-      const el = document.getElementById(id);
-      const text = normalizeText(el?.textContent);
-      if (text) parts.push(text);
-    }
-    if (parts.length > 0) return parts.join(' ');
-  }
-
-  const heading = findClosestHeading(table, headings);
-  const headingText = normalizeText(heading?.textContent);
-  if (headingText) return headingText;
-
-  return 'Untitled Table';
+  const doc = table.ownerDocument || document;
+  return resolveTableHeadingInDocument(table, headings, doc, options);
 }
 
 /**
@@ -599,6 +1445,8 @@ export interface ExtractedTable {
   heading: string;
   data: string[][];
   firstRowIsHeader?: boolean;
+  /** Surviving merged-cell spans (0-indexed inclusive), omitted when empty. */
+  merges?: CellMerge[];
 }
 
 /**
@@ -615,7 +1463,9 @@ export function buildHeadingCacheForDocument(doc: Document): Element[] {
 function resolveTableHeadingInDocument(
   table: HTMLTableElement,
   headings: Element[],
-  doc: Document
+  doc: Document,
+  options?: ExtractOptions,
+  ctx?: ExtractContext
 ): string {
   const caption = table.caption;
   if (caption) {
@@ -638,7 +1488,7 @@ function resolveTableHeadingInDocument(
     if (parts.length > 0) return parts.join(' ');
   }
 
-  const heading = findClosestHeading(table, headings);
+  const heading = findClosestHeading(table, headings, options, ctx);
   const headingText = normalizeText(heading?.textContent);
   if (headingText) return headingText;
 
@@ -646,13 +1496,150 @@ function resolveTableHeadingInDocument(
 }
 
 /**
+ * Clears Table2MD's own fingerprint markers from an excluded/consumed table
+ * without touching any page-owned `data-table-id`.
+ */
+function clearTableMarker(table: HTMLTableElement): void {
+  const previousFingerprint = table.dataset.table2mdId;
+  delete table.dataset.table2mdId;
+  if (previousFingerprint && table.dataset.tableId === previousFingerprint) {
+    delete table.dataset.tableId;
+  }
+}
+
+/**
+ * Detects a split-pane wrapper table: a 1-row × 2-cell layout table holding a
+ * narrow frozen row-label table (1–2 cols) beside a matching-row-count data
+ * table (≥2 cols). Stitches them horizontally into one unified grid so row
+ * labels are not detached from their values.
+ */
+export function tryStitchSplitPaneTable(
+  outerTable: HTMLTableElement,
+  options?: ExtractOptions,
+  ctx?: ExtractContext
+): {
+  data: string[][];
+  merges: CellMerge[];
+  firstRowIsHeader: boolean;
+  consumed: HTMLTableElement[];
+} | null {
+  if (options?.stitchSplitTables === false) return null;
+
+  const includeHidden = options?.includeHidden ?? false;
+  const localCtx = ctx ?? createExtractContext();
+  const visibleRows = getVisibleRows(outerTable, includeHidden, localCtx);
+  if (visibleRows.length !== 1) return null;
+
+  const visibleCells = getVisibleCells(visibleRows[0], includeHidden, localCtx);
+  if (visibleCells.length !== 2) return null;
+
+  const findDirectInnerTable = (cell: HTMLTableCellElement): HTMLTableElement | null => {
+    const nested = Array.from(cell.querySelectorAll<HTMLTableElement>('table')).filter(
+      t => t.parentElement?.closest('table') === outerTable
+    );
+    if (nested.length !== 1) return null;
+
+    const inner = nested[0];
+    // Skip deeper nesting inside either pane to avoid flattening multi-level layouts
+    if (inner.querySelector('table')) return null;
+    if (
+      !includeHidden &&
+      isElementOrAncestorHidden(inner, localCtx.ancestorHidden, localCtx.selfHidden)
+    ) {
+      return null;
+    }
+
+    // Ensure the outer cell is pure wrapper chrome (no significant text outside the inner table)
+    const clone = cell.cloneNode(true) as HTMLElement;
+    clone.querySelectorAll('table').forEach(t => t.remove());
+    if (normalizeText(collectVisibleCellText(clone, localCtx.selfHidden, includeHidden))) {
+      return null;
+    }
+
+    return inner;
+  };
+
+  const leftTable = findDirectInnerTable(visibleCells[0]);
+  const rightTable = findDirectInnerTable(visibleCells[1]);
+  if (!leftTable || !rightTable) return null;
+
+  const left = expandRawTableGrid(leftTable, options, localCtx);
+  const right = expandRawTableGrid(rightTable, options, localCtx);
+  if (left.grid.length < 2 || left.grid.length !== right.grid.length) return null;
+
+  const leftCols = left.grid[0]?.length ?? 0;
+  const rightCols = right.grid[0]?.length ?? 0;
+  if (leftCols < 1 || leftCols > 2 || rightCols < 2) return null;
+
+  const stitchedGrid = left.grid.map((row, idx) => [...row, ...right.grid[idx]]);
+  const stitchedCellGrid = left.cellGrid.map((row, idx) => [...row, ...right.cellGrid[idx]]);
+  const stitchedHeaderFlags = left.grid.map((_, idx) =>
+    Boolean(left.headerRowFlags[idx] || right.headerRowFlags[idx])
+  );
+  const stitchedRawMerges: CellMerge[] = [
+    ...left.merges,
+    ...right.merges.map(m => ({
+      s: { r: m.s.r, c: m.s.c + leftCols },
+      e: { r: m.e.r, c: m.e.c + leftCols }
+    }))
+  ];
+
+  const { rows, headerRowCount, merges: rowMerges, cellGrid } = dropAllEmptyRows(
+    stitchedGrid,
+    stitchedHeaderFlags,
+    stitchedRawMerges,
+    stitchedCellGrid
+  );
+  if (rows.length === 0) return null;
+
+  const merged = mergeHeaderRows(rows, headerRowCount);
+  const headerAdjustedMerges = remapMergesForHeaderMerge(rowMerges, headerRowCount);
+  const normalizedHeaderCount = headerRowCount > 0 ? 1 : 0;
+  const colCount = merged[0]?.length ?? 0;
+  const normalizedCellGrid: (HTMLTableCellElement | null)[][] = headerRowCount > 1
+    ? [new Array<HTMLTableCellElement | null>(colCount).fill(null), ...cellGrid.slice(headerRowCount)]
+    : cellGrid;
+
+  inferEmptyIconColumns(merged, normalizedCellGrid, normalizedHeaderCount, options, localCtx);
+
+  const firstRowIsHeader = detectFirstRowIsHeader(rightTable, options, localCtx);
+
+  let finalData = merged;
+  let finalMerges = headerAdjustedMerges;
+  if (options?.dropEmptyColumns) {
+    const cleaned = dropEmptyColumnsWithMerges(
+      merged,
+      normalizedHeaderCount > 0,
+      headerAdjustedMerges
+    );
+    finalData = cleaned.rows;
+    finalMerges = cleaned.merges;
+  }
+  if (finalData.length === 0) return null;
+
+  return {
+    data: finalData,
+    merges: finalMerges,
+    firstRowIsHeader,
+    consumed: [leftTable, rightTable]
+  };
+}
+
+/**
  * Extracts all tables from the document (and same-origin iframes) with headings.
+ * Skips hidden tables/rows/cells by default (`options.includeHidden` overrides).
  * Assigns stable content fingerprints as ids (collision-disambiguated per page).
  * @returns Array of extracted table objects with metadata
  */
-export function extractTablesFromDocument(root: Document = document): ExtractedTable[] {
+export function extractTablesFromDocument(
+  root: Document = document,
+  options?: ExtractOptions
+): ExtractedTable[] {
+  const includeHidden = options?.includeHidden ?? false;
   const tables: ExtractedTable[] = [];
   const collected = collectTablesFromDocument(root);
+  const ctx = createExtractContext();
+  const consumedTables = new Set<HTMLTableElement>();
 
   const seenDocs = new Set<Document>();
   for (const { table } of collected) {
@@ -677,22 +1664,47 @@ export function extractTablesFromDocument(root: Document = document): ExtractedT
   const usedFingerprints = new Set<string>();
 
   for (const { table, framePath } of collected) {
-    const tableData = extractTableData(table);
-
-    if (!shouldIncludeTable(table, tableData)) {
-      const previousFingerprint = table.dataset.table2mdId;
-      delete table.dataset.table2mdId;
-      // Only remove data-table-id when it is our leftover alias, never a
-      // page-owned id (sites use data-table-id for their own selectors).
-      if (previousFingerprint && table.dataset.tableId === previousFingerprint) {
-        delete table.dataset.tableId;
-      }
+    if (consumedTables.has(table)) {
+      clearTableMarker(table);
       continue;
+    }
+
+    if (
+      !includeHidden &&
+      isElementOrAncestorHidden(table, ctx.ancestorHidden, ctx.selfHidden)
+    ) {
+      clearTableMarker(table);
+      continue;
+    }
+
+    const stitched = tryStitchSplitPaneTable(table, options, ctx);
+    let tableData: string[][];
+    let tableMerges: CellMerge[];
+    let firstRowIsHeader: boolean;
+
+    if (stitched) {
+      tableData = stitched.data;
+      tableMerges = stitched.merges;
+      firstRowIsHeader = stitched.firstRowIsHeader;
+    } else {
+      const extracted = extractTableDataWithMerges(table, options, ctx);
+      tableData = extracted.data;
+      tableMerges = extracted.merges;
+      firstRowIsHeader = detectFirstRowIsHeader(table, options, ctx);
+    }
+
+    if (!shouldIncludeTable(table, tableData, options)) {
+      clearTableMarker(table);
+      continue;
+    }
+
+    if (stitched) {
+      stitched.consumed.forEach(inner => consumedTables.add(inner));
     }
 
     const ownerDoc = table.ownerDocument || root;
     const headings = getHeadings(ownerDoc);
-    const heading = resolveTableHeadingInDocument(table, headings, ownerDoc);
+    const heading = resolveTableHeadingInDocument(table, headings, ownerDoc, options, ctx);
 
     const baseFingerprint = computeTableFingerprint(
       table,
@@ -710,12 +1722,16 @@ export function extractTablesFromDocument(root: Document = document): ExtractedT
 
     table.dataset.table2mdId = fingerprint;
 
-    tables.push({
+    const entry: ExtractedTable = {
       id: fingerprint,
       heading,
       data: tableData,
-      firstRowIsHeader: detectFirstRowIsHeader(table)
-    });
+      firstRowIsHeader
+    };
+    if (tableMerges.length > 0) {
+      entry.merges = tableMerges;
+    }
+    tables.push(entry);
   }
 
   return tables;
@@ -818,6 +1834,48 @@ export function createDebouncedHighlight(
       clearTimeout(timeoutId);
       timeoutId = null;
     }
+  };
+
+  return debounced;
+}
+
+/**
+ * Creates a per-tableId debounced highlight function.
+ * Unlike createDebouncedHighlight (which coalesces across ids so rapid hovering
+ * only flashes the latest table), each tableId has its own timer so unflashing
+ * table A is never cancelled by leaving table B.
+ */
+export function createPerTableDebouncedHighlight(
+  callback: (tableId: string) => void,
+  delay: number = CONFIG.HIGHLIGHT_DEBOUNCE_DELAY
+): ((tableId: string) => void) & { clear: (tableId?: string) => void } {
+  const timeouts = new Map<string, ReturnType<typeof setTimeout>>();
+
+  const debounced = (tableId: string) => {
+    const existing = timeouts.get(tableId);
+    if (existing) {
+      clearTimeout(existing);
+    }
+
+    const timeoutId = setTimeout(() => {
+      timeouts.delete(tableId);
+      callback(tableId);
+    }, delay);
+    timeouts.set(tableId, timeoutId);
+  };
+
+  debounced.clear = (tableId?: string) => {
+    if (tableId !== undefined) {
+      const existing = timeouts.get(tableId);
+      if (existing) {
+        clearTimeout(existing);
+        timeouts.delete(tableId);
+      }
+      return;
+    }
+
+    timeouts.forEach(timeoutId => clearTimeout(timeoutId));
+    timeouts.clear();
   };
 
   return debounced;

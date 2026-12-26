@@ -283,6 +283,7 @@ ${bodyRows.join("\n")}`;
     PREFS: (domain) => `prefs_${domain}`,
     PREFS_ENABLED: (domain) => `prefsEnabled_${domain}`,
     PREFS_PREFIX: "prefs_",
+    PREFS_ENABLED_PREFIX: "prefsEnabled_",
     PATTERN_PREFS: "patternPrefs"
   };
   function canPersistDomainSelection(extractedTableCount) {
@@ -387,12 +388,548 @@ ${bodyRows.join("\n")}`;
     return { matched, tables };
   }
 
+  // src/popup/chrome-api.ts
+  var RealChromeStorage = class {
+    get(keys, callback) {
+      chrome.storage.sync.get(keys, callback);
+    }
+    set(items, callback) {
+      chrome.storage.sync.set(items, callback ?? (() => {
+      }));
+    }
+    remove(keys, callback) {
+      chrome.storage.sync.remove(keys, callback ?? (() => {
+      }));
+    }
+  };
+  var RealChromeTabs = class {
+    query(query, callback) {
+      chrome.tabs.query(query, callback);
+    }
+    sendMessage(tabId, message, callback) {
+      chrome.tabs.sendMessage(tabId, message, callback);
+    }
+  };
+  var RealChromeScripting = class {
+    executeScript(injection, callback) {
+      chrome.scripting.executeScript(injection, () => {
+        callback?.();
+      });
+    }
+  };
+  var RealChromeRuntime = class {
+    get lastError() {
+      const error = chrome.runtime.lastError;
+      if (!error?.message) return null;
+      return { message: error.message };
+    }
+    get onMessage() {
+      return chrome.runtime.onMessage;
+    }
+  };
+  var defaultChromeAPI = {
+    storage: new RealChromeStorage(),
+    tabs: new RealChromeTabs(),
+    scripting: new RealChromeScripting(),
+    runtime: new RealChromeRuntime()
+  };
+  var StorageAPI = class {
+    constructor(chrome2 = defaultChromeAPI) {
+      this.chrome = chrome2;
+    }
+    get(keys) {
+      return new Promise((resolve, reject) => {
+        this.chrome.storage.get(keys, (result) => {
+          if (this.chrome.runtime.lastError) {
+            reject(new Error(this.chrome.runtime.lastError.message));
+            return;
+          }
+          resolve(result ?? {});
+        });
+      });
+    }
+    set(items) {
+      return new Promise((resolve, reject) => {
+        this.chrome.storage.set(items, () => {
+          if (this.chrome.runtime.lastError) {
+            reject(new Error(this.chrome.runtime.lastError.message));
+            return;
+          }
+          resolve();
+        });
+      });
+    }
+    remove(keys) {
+      return new Promise((resolve, reject) => {
+        this.chrome.storage.remove(keys, () => {
+          if (this.chrome.runtime.lastError) {
+            reject(new Error(this.chrome.runtime.lastError.message));
+            return;
+          }
+          resolve();
+        });
+      });
+    }
+    /**
+     * Gets all stored items
+     */
+    getAll() {
+      return this.get(null);
+    }
+  };
+  var TabsAPI = class {
+    constructor(chrome2 = defaultChromeAPI) {
+      this.chrome = chrome2;
+    }
+    /**
+     * Gets the active tab in the current window
+     */
+    getActiveTab() {
+      return new Promise((resolve) => {
+        this.chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
+          resolve(tabs[0]);
+        });
+      });
+    }
+    /**
+     * Sends a message to a tab with optional timeout
+     */
+    async sendMessage(tabId, message, timeout = CONFIG.SEND_MESSAGE_TIMEOUT) {
+      return new Promise((resolve, reject) => {
+        let timer;
+        try {
+          this.chrome.tabs.sendMessage(tabId, message, (response) => {
+            if (timer) clearTimeout(timer);
+            if (this.chrome.runtime.lastError) {
+              reject(new Error(this.chrome.runtime.lastError.message));
+            } else {
+              resolve(response);
+            }
+          });
+        } catch (err) {
+          if (timer) clearTimeout(timer);
+          reject(err);
+        }
+        if (timeout > 0) {
+          timer = setTimeout(() => reject(new Error("sendMessage timeout")), timeout);
+        }
+      });
+    }
+  };
+  var ScriptingAPI = class {
+    constructor(chrome2 = defaultChromeAPI) {
+      this.chrome = chrome2;
+    }
+    /**
+     * Injects a script file into a tab
+     */
+    injectScript(tabId, file) {
+      return new Promise((resolve, reject) => {
+        this.chrome.scripting.executeScript(
+          { target: { tabId }, files: [file] },
+          () => {
+            if (this.chrome.runtime.lastError) {
+              reject(new Error(this.chrome.runtime.lastError.message));
+            } else {
+              resolve();
+            }
+          }
+        );
+      });
+    }
+  };
+  var ContentScriptClient = class {
+    constructor(tabs, scripting) {
+      this.tabs = tabs;
+      this.scripting = scripting;
+    }
+    /**
+     * Checks if content script is loaded by sending a ping
+     */
+    async isContentScriptReady(tabId, timeout = 800) {
+      try {
+        await this.tabs.sendMessage(tabId, { action: "ping" }, timeout);
+        return true;
+      } catch {
+        return false;
+      }
+    }
+    /**
+     * Ensures content script is injected, returns true if ready
+     */
+    async ensureContentScriptInjected(tabId, scriptFile = "content.js", pingTimeout = 800, injectionDelay = 300) {
+      if (await this.isContentScriptReady(tabId, pingTimeout)) {
+        return true;
+      }
+      try {
+        await this.scripting.injectScript(tabId, scriptFile);
+      } catch {
+      }
+      await new Promise((resolve) => setTimeout(resolve, injectionDelay));
+      return await this.isContentScriptReady(tabId, pingTimeout);
+    }
+    /**
+     * Extracts tables from the content script
+     */
+    async extractTables(tabId, timeout = CONFIG.SEND_MESSAGE_TIMEOUT, options) {
+      const message = options ? { action: "extractTables", options } : { action: "extractTables" };
+      const response = await this.tabs.sendMessage(tabId, message, timeout);
+      return response;
+    }
+    /**
+     * Flashes a table in the content page
+     */
+    async flashTable(tabId, tableId, timeout = CONFIG.SEND_MESSAGE_TIMEOUT) {
+      await this.tabs.sendMessage(tabId, { action: "flashTable", tableId }, timeout);
+    }
+    /**
+     * Unflashes a table in the content page
+     */
+    async unflashTable(tabId, tableId, timeout = CONFIG.SEND_MESSAGE_TIMEOUT) {
+      await this.tabs.sendMessage(tabId, { action: "unflashTable", tableId }, timeout);
+    }
+    /**
+     * Clears all highlights in the content page
+     */
+    async clearHighlights(tabId, timeout = CONFIG.SEND_MESSAGE_TIMEOUT) {
+      await this.tabs.sendMessage(tabId, { action: "clearAllHighlights" }, timeout);
+    }
+  };
+
+  // src/popup/xlsx.ts
+  var EXCEL_MAX_SHEET_NAME_LENGTH = 31;
+  var MIN_COL_WIDTH = 10;
+  var MAX_COL_WIDTH = 48;
+  var COLOR_HEADER_FILL = "FFE4E4E7";
+  var COLOR_HEADER_TEXT = "FF09090B";
+  var COLOR_BODY_TEXT = "FF18181B";
+  var COLOR_STRIPE_FILL = "FFEEF2F6";
+  var COLOR_BORDER = "FFE2E8F0";
+  var COLOR_HEADER_BORDER_BOTTOM = "FFCBD5E1";
+  var STYLE_HEADER = 1;
+  var STYLE_BODY_EVEN = 2;
+  var STYLE_BODY_ODD = 3;
+  var ZIP_DOS_DATE = 2025 - 1980 << 9 | 1 << 5 | 1;
+  var ZIP_DOS_TIME = 0;
+  var textEncoder = new TextEncoder();
+  var crc32Table = null;
+  function getCrc32Table() {
+    if (crc32Table) return crc32Table;
+    const table = new Uint32Array(256);
+    for (let i = 0; i < 256; i++) {
+      let c = i;
+      for (let j = 0; j < 8; j++) {
+        c = c & 1 ? 3988292384 ^ c >>> 1 : c >>> 1;
+      }
+      table[i] = c >>> 0;
+    }
+    crc32Table = table;
+    return table;
+  }
+  function crc32(data) {
+    const table = getCrc32Table();
+    let crc = 4294967295;
+    for (let i = 0; i < data.length; i++) {
+      crc = table[(crc ^ data[i]) & 255] ^ crc >>> 8;
+    }
+    return (crc ^ 4294967295) >>> 0;
+  }
+  function buildZipArchive(entries) {
+    const localParts = [];
+    const centralParts = [];
+    let offset = 0;
+    for (const entry of entries) {
+      const nameBytes = textEncoder.encode(entry.name);
+      const data = entry.data;
+      const checksum = crc32(data);
+      const localHeader = new Uint8Array(30 + nameBytes.length);
+      const localView = new DataView(localHeader.buffer);
+      localView.setUint32(0, 67324752, true);
+      localView.setUint16(4, 20, true);
+      localView.setUint16(6, 2048, true);
+      localView.setUint16(8, 0, true);
+      localView.setUint16(10, ZIP_DOS_TIME, true);
+      localView.setUint16(12, ZIP_DOS_DATE, true);
+      localView.setUint32(14, checksum, true);
+      localView.setUint32(18, data.length, true);
+      localView.setUint32(22, data.length, true);
+      localView.setUint16(26, nameBytes.length, true);
+      localView.setUint16(28, 0, true);
+      localHeader.set(nameBytes, 30);
+      localParts.push(localHeader, data);
+      const centralHeader = new Uint8Array(46 + nameBytes.length);
+      const centralView = new DataView(centralHeader.buffer);
+      centralView.setUint32(0, 33639248, true);
+      centralView.setUint16(4, 20, true);
+      centralView.setUint16(6, 20, true);
+      centralView.setUint16(8, 2048, true);
+      centralView.setUint16(10, 0, true);
+      centralView.setUint16(12, ZIP_DOS_TIME, true);
+      centralView.setUint16(14, ZIP_DOS_DATE, true);
+      centralView.setUint32(16, checksum, true);
+      centralView.setUint32(20, data.length, true);
+      centralView.setUint32(24, data.length, true);
+      centralView.setUint16(28, nameBytes.length, true);
+      centralView.setUint16(30, 0, true);
+      centralView.setUint16(32, 0, true);
+      centralView.setUint16(34, 0, true);
+      centralView.setUint16(36, 0, true);
+      centralView.setUint32(38, 0, true);
+      centralView.setUint32(42, offset, true);
+      centralHeader.set(nameBytes, 46);
+      centralParts.push(centralHeader);
+      offset += localHeader.length + data.length;
+    }
+    const centralDirOffset = offset;
+    let centralDirSize = 0;
+    for (const part of centralParts) {
+      centralDirSize += part.length;
+    }
+    const eocd = new Uint8Array(22);
+    const eocdView = new DataView(eocd.buffer);
+    eocdView.setUint32(0, 101010256, true);
+    eocdView.setUint16(4, 0, true);
+    eocdView.setUint16(6, 0, true);
+    eocdView.setUint16(8, entries.length, true);
+    eocdView.setUint16(10, entries.length, true);
+    eocdView.setUint32(12, centralDirSize, true);
+    eocdView.setUint32(16, centralDirOffset, true);
+    eocdView.setUint16(20, 0, true);
+    const totalSize = offset + centralDirSize + eocd.length;
+    const output = new Uint8Array(totalSize);
+    let cursor = 0;
+    for (const part of localParts) {
+      output.set(part, cursor);
+      cursor += part.length;
+    }
+    for (const part of centralParts) {
+      output.set(part, cursor);
+      cursor += part.length;
+    }
+    output.set(eocd, cursor);
+    return output;
+  }
+  function escapeXml(value) {
+    return value.replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\uFFFE\uFFFF]/g, "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&apos;");
+  }
+  function colIndexToLetter(index) {
+    let n = index + 1;
+    let result = "";
+    while (n > 0) {
+      const rem = (n - 1) % 26;
+      result = String.fromCharCode(65 + rem) + result;
+      n = Math.floor((n - 1) / 26);
+    }
+    return result;
+  }
+  function sanitizeSheetName(rawName, usedLowerNames, fallbackIndex) {
+    let cleaned = (rawName || "").replace(/[\x00-\x1F\\/?*[\]:]/g, " ").replace(/\s+/g, " ").trim().replace(/^'+|'+$/g, "");
+    if (!cleaned) {
+      cleaned = `Table ${fallbackIndex}`;
+    }
+    let base = cleaned.slice(0, EXCEL_MAX_SHEET_NAME_LENGTH).replace(/'+$/g, "").trim();
+    if (!base) {
+      base = `Table ${fallbackIndex}`;
+    }
+    let candidate = base;
+    let suffixNum = 2;
+    while (usedLowerNames.has(candidate.toLowerCase())) {
+      const suffix = ` (${suffixNum})`;
+      const maxBaseLen = EXCEL_MAX_SHEET_NAME_LENGTH - suffix.length;
+      const trimmedBase = base.slice(0, maxBaseLen).trimEnd().replace(/'+$/g, "");
+      candidate = `${trimmedBase || "Table"}${suffix}`;
+      suffixNum += 1;
+    }
+    usedLowerNames.add(candidate.toLowerCase());
+    return candidate;
+  }
+  function computeRowBands(rowCount, bodyStartRow, merges = []) {
+    const bands = new Array(rowCount).fill(-1);
+    const clampedStart = Math.max(0, Math.min(bodyStartRow, rowCount));
+    const col0Spans = [];
+    for (const merge of merges) {
+      if (merge.s.c !== 0) continue;
+      if (merge.e.r < clampedStart || merge.s.r >= rowCount) continue;
+      const start = Math.max(clampedStart, merge.s.r);
+      const end = Math.min(rowCount - 1, merge.e.r);
+      if (end > start) {
+        col0Spans.push({ start, end });
+      }
+    }
+    let r = clampedStart;
+    let band = 0;
+    while (r < rowCount) {
+      let groupEnd = r;
+      let expanded = true;
+      while (expanded) {
+        expanded = false;
+        for (const span of col0Spans) {
+          if (span.start <= groupEnd && span.end > groupEnd) {
+            groupEnd = span.end;
+            expanded = true;
+          }
+        }
+      }
+      for (let i = r; i <= groupEnd; i++) {
+        bands[i] = band;
+      }
+      band = band === 0 ? 1 : 0;
+      r = groupEnd + 1;
+    }
+    return bands;
+  }
+  function filterValidMerges(merges, rowCount, colCount, bodyStartRow) {
+    if (merges.length === 0 || rowCount === 0 || colCount === 0) return [];
+    const claimed = /* @__PURE__ */ new Set();
+    const valid = [];
+    for (const merge of merges) {
+      const sr = Math.max(0, merge.s.r);
+      const er = Math.min(rowCount - 1, merge.e.r);
+      const sc = Math.max(0, merge.s.c);
+      const ec = Math.min(colCount - 1, merge.e.c);
+      if (sr > er || sc > ec) continue;
+      if (sr === er && sc === ec) continue;
+      if (sr < bodyStartRow && er >= bodyStartRow) continue;
+      let overlaps = false;
+      for (let r = sr; r <= er && !overlaps; r++) {
+        for (let c = sc; c <= ec; c++) {
+          if (claimed.has(`${r}:${c}`)) {
+            overlaps = true;
+            break;
+          }
+        }
+      }
+      if (overlaps) continue;
+      for (let r = sr; r <= er; r++) {
+        for (let c = sc; c <= ec; c++) {
+          claimed.add(`${r}:${c}`);
+        }
+      }
+      valid.push({ s: { r: sr, c: sc }, e: { r: er, c: ec } });
+    }
+    return valid;
+  }
+  function computeColumnWidths(rows, colCount, mergesToEmit) {
+    const multiColOrigins = /* @__PURE__ */ new Set();
+    for (const merge of mergesToEmit) {
+      if (merge.e.c > merge.s.c) {
+        multiColOrigins.add(`${merge.s.r}:${merge.s.c}`);
+      }
+    }
+    const widths = new Array(colCount).fill(MIN_COL_WIDTH);
+    for (let r = 0; r < rows.length; r++) {
+      const row = rows[r];
+      for (let c = 0; c < colCount; c++) {
+        if (multiColOrigins.has(`${r}:${c}`)) continue;
+        const val = row[c] ?? "";
+        if (!val) continue;
+        const longestLine = val.split(/\r?\n/).reduce((max, line) => Math.max(max, line.length), 0);
+        const suggested = Math.min(MAX_COL_WIDTH, Math.max(MIN_COL_WIDTH, longestLine + 3));
+        if (suggested > widths[c]) {
+          widths[c] = suggested;
+        }
+      }
+    }
+    return widths;
+  }
+  function buildStylesXml() {
+    return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><fonts count="2"><font><sz val="11"/><color rgb="' + COLOR_BODY_TEXT + '"/><name val="Calibri"/></font><font><b/><sz val="11"/><color rgb="' + COLOR_HEADER_TEXT + '"/><name val="Calibri"/></font></fonts><fills count="4"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="' + COLOR_HEADER_FILL + '"/><bgColor indexed="64"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="' + COLOR_STRIPE_FILL + '"/><bgColor indexed="64"/></patternFill></fill></fills><borders count="3"><border><left/><right/><top/><bottom/><diagonal/></border><border><left style="thin"><color rgb="' + COLOR_BORDER + '"/></left><right style="thin"><color rgb="' + COLOR_BORDER + '"/></right><top style="thin"><color rgb="' + COLOR_BORDER + '"/></top><bottom style="thin"><color rgb="' + COLOR_BORDER + '"/></bottom><diagonal/></border><border><left style="thin"><color rgb="' + COLOR_BORDER + '"/></left><right style="thin"><color rgb="' + COLOR_BORDER + '"/></right><top style="thin"><color rgb="' + COLOR_BORDER + '"/></top><bottom style="thin"><color rgb="' + COLOR_HEADER_BORDER_BOTTOM + '"/></bottom><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="4"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="2" borderId="2" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment vertical="center" wrapText="1"/></xf><xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyFont="1" applyBorder="1" applyAlignment="1"><alignment vertical="center" wrapText="1"/></xf><xf numFmtId="0" fontId="0" fillId="3" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment vertical="center" wrapText="1"/></xf></cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>';
+  }
+  function buildWorksheetXml(table, options) {
+    const rows = table.data;
+    const rowCount = rows.length;
+    const colCount = rows.reduce((max, row) => Math.max(max, row.length), 0);
+    if (rowCount === 0 || colCount === 0) {
+      return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><dimension ref="A1"/><sheetData/></worksheet>';
+    }
+    const hasHeader = options?.firstRowIsHeader !== void 0 ? options.firstRowIsHeader : table.firstRowIsHeader !== false;
+    const bodyStartRow = hasHeader ? 1 : 0;
+    const rawMerges = table.merges ?? [];
+    const rowBands = computeRowBands(rowCount, bodyStartRow, rawMerges);
+    const mergesToEmit = options?.fillMergedCells ? [] : filterValidMerges(rawMerges, rowCount, colCount, bodyStartRow);
+    const colLetters = [];
+    for (let c = 0; c < colCount; c++) {
+      colLetters.push(colIndexToLetter(c));
+    }
+    const dimensionRef = `A1:${colLetters[colCount - 1]}${rowCount}`;
+    const sheetViewsXml = hasHeader && rowCount > 1 ? '<sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>' : "";
+    const widths = computeColumnWidths(rows, colCount, mergesToEmit);
+    const colsXml = "<cols>" + widths.map(
+      (w, i) => `<col min="${i + 1}" max="${i + 1}" width="${w}" customWidth="1"/>`
+    ).join("") + "</cols>";
+    const rowXmlParts = [];
+    for (let r = 0; r < rowCount; r++) {
+      const row = rows[r];
+      const band = rowBands[r];
+      const styleId = band === -1 ? STYLE_HEADER : band === 1 ? STYLE_BODY_ODD : STYLE_BODY_EVEN;
+      const excelRow = r + 1;
+      const cellParts = [];
+      for (let c = 0; c < colCount; c++) {
+        const ref = `${colLetters[c]}${excelRow}`;
+        const val = row[c] ?? "";
+        if (val.length === 0) {
+          cellParts.push(`<c r="${ref}" s="${styleId}"/>`);
+        } else {
+          cellParts.push(
+            `<c r="${ref}" s="${styleId}" t="inlineStr"><is><t xml:space="preserve">${escapeXml(val)}</t></is></c>`
+          );
+        }
+      }
+      rowXmlParts.push(`<row r="${excelRow}">${cellParts.join("")}</row>`);
+    }
+    const mergeCellsXml = mergesToEmit.length > 0 ? `<mergeCells count="${mergesToEmit.length}">` + mergesToEmit.map(
+      (m) => `<mergeCell ref="${colLetters[m.s.c]}${m.s.r + 1}:${colLetters[m.e.c]}${m.e.r + 1}"/>`
+    ).join("") + "</mergeCells>" : "";
+    return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><dimension ref="${dimensionRef}"/>` + sheetViewsXml + colsXml + `<sheetData>${rowXmlParts.join("")}</sheetData>` + mergeCellsXml + "</worksheet>";
+  }
+  function buildXlsx(tables, options) {
+    const effectiveTables = tables.length > 0 ? tables : [{ id: "empty", heading: "Sheet1", data: [] }];
+    const usedNames = /* @__PURE__ */ new Set();
+    const sheetEntries = effectiveTables.map((table, idx) => {
+      const sheetId = idx + 1;
+      return {
+        name: sanitizeSheetName(table.heading, usedNames, sheetId),
+        sheetId,
+        rId: `rId${sheetId}`,
+        xml: buildWorksheetXml(table, options)
+      };
+    });
+    const stylesRelId = `rId${sheetEntries.length + 1}`;
+    const contentTypesXml = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>' + sheetEntries.map(
+      (s) => `<Override PartName="/xl/worksheets/sheet${s.sheetId}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`
+    ).join("") + "</Types>";
+    const rootRelsXml = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>';
+    const workbookXml = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>' + sheetEntries.map(
+      (s) => `<sheet name="${escapeXml(s.name)}" sheetId="${s.sheetId}" r:id="${s.rId}"/>`
+    ).join("") + "</sheets></workbook>";
+    const workbookRelsXml = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' + sheetEntries.map(
+      (s) => `<Relationship Id="${s.rId}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet${s.sheetId}.xml"/>`
+    ).join("") + `<Relationship Id="${stylesRelId}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>`;
+    const entries = [
+      { name: "[Content_Types].xml", data: textEncoder.encode(contentTypesXml) },
+      { name: "_rels/.rels", data: textEncoder.encode(rootRelsXml) },
+      { name: "xl/workbook.xml", data: textEncoder.encode(workbookXml) },
+      { name: "xl/_rels/workbook.xml.rels", data: textEncoder.encode(workbookRelsXml) },
+      { name: "xl/styles.xml", data: textEncoder.encode(buildStylesXml()) },
+      ...sheetEntries.map((s) => ({
+        name: `xl/worksheets/sheet${s.sheetId}.xml`,
+        data: textEncoder.encode(s.xml)
+      }))
+    ];
+    return buildZipArchive(entries);
+  }
+
   // src/popup/popup.ts
+  var storageApi = new StorageAPI(defaultChromeAPI);
+  var tabsApi = new TabsAPI(defaultChromeAPI);
+  var scriptingApi = new ScriptingAPI(defaultChromeAPI);
+  var contentScriptClient = new ContentScriptClient(tabsApi, scriptingApi);
   var extractedTables = [];
   var pageTitle = "";
   var selectedTables = /* @__PURE__ */ new Set();
   var currentDomain = "";
   var currentTabUrl = "";
+  var headerMode = "auto";
   var consecutiveHighlightFailures = 0;
   var highlightFailureNotificationShown = false;
   var togglePatternBtnHandler = null;
@@ -475,49 +1012,16 @@ ${bodyRows.join("\n")}`;
       dialog.addEventListener("click", onBackdrop);
     });
   }
-  function setSyncStorage(items) {
-    return new Promise((resolve, reject) => {
-      chrome.storage.sync.set(items, () => {
-        if (chrome.runtime.lastError) {
-          reject(new Error(chrome.runtime.lastError.message));
-          return;
-        }
-        resolve();
-      });
-    });
-  }
-  function getSyncStorage(keys) {
-    return new Promise((resolve, reject) => {
-      chrome.storage.sync.get(keys, (result) => {
-        if (chrome.runtime.lastError) {
-          reject(new Error(chrome.runtime.lastError.message));
-          return;
-        }
-        resolve(result ?? {});
-      });
-    });
-  }
-  function removeSyncStorage(keys) {
-    return new Promise((resolve, reject) => {
-      chrome.storage.sync.remove(keys, () => {
-        if (chrome.runtime.lastError) {
-          reject(new Error(chrome.runtime.lastError.message));
-          return;
-        }
-        resolve();
-      });
-    });
-  }
   async function savePreferences(domain, selectedIds) {
     if (!domain) return;
-    await setSyncStorage({
+    await storageApi.set({
       [STORAGE_KEYS.PREFS(domain)]: toSavedTableRefs(selectedIds, extractedTables)
     });
   }
   async function loadPreferences(domain) {
     if (!domain) return null;
     const key = STORAGE_KEYS.PREFS(domain);
-    const result = await getSyncStorage(key);
+    const result = await storageApi.get(key);
     if (Object.prototype.hasOwnProperty.call(result, key)) {
       return result[key] || [];
     }
@@ -525,39 +1029,33 @@ ${bodyRows.join("\n")}`;
   }
   async function clearPreferences(domain) {
     if (!domain) return;
-    await removeSyncStorage(STORAGE_KEYS.PREFS(domain));
-  }
-  async function getAllPreferences() {
-    const result = await getSyncStorage(null);
-    const prefs = {};
-    Object.keys(result).forEach((key) => {
-      if (key.startsWith(STORAGE_KEYS.PREFS_PREFIX)) {
-        const domain = key.replace(STORAGE_KEYS.PREFS_PREFIX, "");
-        prefs[domain] = result[key];
-      }
-    });
-    return prefs;
+    await storageApi.remove([
+      STORAGE_KEYS.PREFS(domain),
+      STORAGE_KEYS.PREFS_ENABLED(domain)
+    ]);
   }
   async function clearAllPreferences() {
-    const result = await getSyncStorage(null);
-    const keysToRemove = Object.keys(result).filter((key) => key.startsWith(STORAGE_KEYS.PREFS_PREFIX));
+    const result = await storageApi.getAll();
+    const keysToRemove = Object.keys(result).filter(
+      (key) => key.startsWith(STORAGE_KEYS.PREFS_PREFIX) || key.startsWith(STORAGE_KEYS.PREFS_ENABLED_PREFIX)
+    );
     if (keysToRemove.length > 0) {
-      await removeSyncStorage(keysToRemove);
+      await storageApi.remove(keysToRemove);
     }
     await clearAllPatternPreferences();
   }
   async function savePrefsEnabled(domain, enabled) {
     if (!domain) return;
-    await setSyncStorage({ [STORAGE_KEYS.PREFS_ENABLED(domain)]: enabled });
+    await storageApi.set({ [STORAGE_KEYS.PREFS_ENABLED(domain)]: enabled });
   }
   async function loadPrefsEnabled(domain) {
     if (!domain) return false;
     const key = STORAGE_KEYS.PREFS_ENABLED(domain);
-    const result = await getSyncStorage(key);
-    return result[key] === void 0 ? false : result[key];
+    const result = await storageApi.get(key);
+    return result[key] === void 0 ? true : Boolean(result[key]);
   }
   async function loadAllPatternPreferences() {
-    const result = await getSyncStorage(STORAGE_KEYS.PATTERN_PREFS);
+    const result = await storageApi.get(STORAGE_KEYS.PATTERN_PREFS);
     return result[STORAGE_KEYS.PATTERN_PREFS] || [];
   }
   async function savePatternPreferences(pattern, domain, tableIds) {
@@ -575,15 +1073,15 @@ ${bodyRows.join("\n")}`;
     } else {
       allPrefs.push(prefData);
     }
-    await setSyncStorage({ [STORAGE_KEYS.PATTERN_PREFS]: allPrefs });
+    await storageApi.set({ [STORAGE_KEYS.PATTERN_PREFS]: allPrefs });
   }
   async function deletePatternPreferences(pattern) {
     const allPrefs = await loadAllPatternPreferences();
     const filtered = allPrefs.filter((p) => p.pattern !== pattern);
-    await setSyncStorage({ [STORAGE_KEYS.PATTERN_PREFS]: filtered });
+    await storageApi.set({ [STORAGE_KEYS.PATTERN_PREFS]: filtered });
   }
   async function clearAllPatternPreferences() {
-    await setSyncStorage({ [STORAGE_KEYS.PATTERN_PREFS]: [] });
+    await storageApi.set({ [STORAGE_KEYS.PATTERN_PREFS]: [] });
   }
   var currentUrlSegments = [];
   var wildcardSegments = /* @__PURE__ */ new Set();
@@ -659,18 +1157,22 @@ ${bodyRows.join("\n")}`;
   async function loadPreferencesList() {
     const domainList = getElementById("domainPrefsList");
     const patternList = getElementById("patternPrefsList");
-    let domainPrefs;
-    let patternPrefs;
+    let allStorage;
     try {
-      [domainPrefs, patternPrefs] = await Promise.all([
-        getAllPreferences(),
-        loadAllPatternPreferences()
-      ]);
+      allStorage = await storageApi.getAll();
     } catch (error) {
       const message = error.message || "Could not load preferences.";
       showNotification(`Could not load preferences: ${message}`, "error");
       return;
     }
+    const domainPrefs = {};
+    Object.keys(allStorage).forEach((key) => {
+      if (key.startsWith(STORAGE_KEYS.PREFS_PREFIX)) {
+        const domain = key.replace(STORAGE_KEYS.PREFS_PREFIX, "");
+        domainPrefs[domain] = allStorage[key];
+      }
+    });
+    const patternPrefs = allStorage[STORAGE_KEYS.PATTERN_PREFS] || [];
     const domains = Object.keys(domainPrefs);
     if (domains.length === 0) {
       domainList.textContent = "";
@@ -682,8 +1184,33 @@ ${bodyRows.join("\n")}`;
       domainList.textContent = "";
       domains.forEach((domain) => {
         const count = domainPrefs[domain].length;
+        const enabledKey = STORAGE_KEYS.PREFS_ENABLED(domain);
+        const isEnabled = allStorage[enabledKey] === void 0 ? true : Boolean(allStorage[enabledKey]);
         const item = document.createElement("div");
-        item.className = "preference-item";
+        item.className = isEnabled ? "preference-item" : "preference-item preference-item--disabled";
+        const toggleLabel = document.createElement("label");
+        toggleLabel.className = "checkbox-label pref-toggle-label";
+        toggleLabel.title = isEnabled ? "Disable saved preferences for this domain" : "Enable saved preferences for this domain";
+        const toggleInput = document.createElement("input");
+        toggleInput.type = "checkbox";
+        toggleInput.checked = isEnabled;
+        toggleInput.setAttribute("aria-label", `Enable preferences for ${domain}`);
+        const toggleCheckmark = document.createElement("span");
+        toggleCheckmark.className = "checkmark";
+        toggleInput.addEventListener("change", async () => {
+          const nextEnabled = toggleInput.checked;
+          try {
+            await savePrefsEnabled(domain, nextEnabled);
+            item.classList.toggle("preference-item--disabled", !nextEnabled);
+            toggleLabel.title = nextEnabled ? "Disable saved preferences for this domain" : "Enable saved preferences for this domain";
+          } catch (error) {
+            toggleInput.checked = !nextEnabled;
+            const message = error.message || "Could not update preference.";
+            showNotification(`Could not update preference: ${message}`, "error");
+          }
+        });
+        toggleLabel.appendChild(toggleInput);
+        toggleLabel.appendChild(toggleCheckmark);
         const domainSpan = document.createElement("span");
         domainSpan.className = "domain-name";
         domainSpan.textContent = domain;
@@ -695,6 +1222,7 @@ ${bodyRows.join("\n")}`;
         clearBtn.dataset.type = "domain";
         clearBtn.dataset.domain = domain;
         clearBtn.textContent = "Clear";
+        item.appendChild(toggleLabel);
         item.appendChild(domainSpan);
         item.appendChild(countSpan);
         item.appendChild(clearBtn);
@@ -720,17 +1248,18 @@ ${bodyRows.join("\n")}`;
         const domainSpan = document.createElement("span");
         domainSpan.textContent = pref.domain;
         const countSpan = document.createElement("span");
+        countSpan.className = "prefs-count";
         countSpan.textContent = `${pref.tables.length} table(s)`;
-        metaDiv.appendChild(domainSpan);
-        metaDiv.appendChild(countSpan);
         const deleteBtn = document.createElement("button");
         deleteBtn.className = "clear-pref-btn";
         deleteBtn.dataset.type = "pattern";
         deleteBtn.dataset.pattern = pref.pattern;
         deleteBtn.textContent = "Delete";
+        metaDiv.appendChild(domainSpan);
+        metaDiv.appendChild(countSpan);
+        metaDiv.appendChild(deleteBtn);
         item.appendChild(patternDiv);
         item.appendChild(metaDiv);
-        item.appendChild(deleteBtn);
         patternList.appendChild(item);
       });
     }
@@ -752,50 +1281,21 @@ ${bodyRows.join("\n")}`;
       });
     });
   }
-  function sendMessageToTab(tabId, message, timeout = CONFIG.SEND_MESSAGE_TIMEOUT) {
-    return new Promise((resolve, reject) => {
-      let timer;
-      try {
-        chrome.tabs.sendMessage(tabId, message, (response) => {
-          if (timer) clearTimeout(timer);
-          if (chrome.runtime.lastError) {
-            reject(new Error(chrome.runtime.lastError.message));
-          } else {
-            resolve(response);
-          }
-        });
-      } catch (err) {
-        if (timer) clearTimeout(timer);
-        reject(err);
-      }
-      if (timeout > 0) {
-        timer = setTimeout(() => reject(new Error("sendMessage timeout")), timeout);
-      }
-    });
-  }
-  async function ensureContentScript(tabId) {
-    const tryPing = async () => {
-      await sendMessageToTab(tabId, { action: "ping" }, CONFIG.PING_TIMEOUT);
-      return true;
+  function getExtractOptions() {
+    const dropEmptyColumns = document.getElementById("dropEmptyColumnsCheckbox")?.checked ?? false;
+    const fillMergedCells = document.getElementById("fillMergedCellsCheckbox")?.checked ?? false;
+    const includeHidden = document.getElementById("includeHiddenCheckbox")?.checked ?? false;
+    return {
+      dropEmptyColumns,
+      fillMergedCells,
+      includeHidden,
+      stitchSplitTables: true
     };
-    const hasListener = await tryPing().catch(() => false);
-    if (hasListener) {
-      return true;
-    }
-    try {
-      await chrome.scripting.executeScript({
-        target: { tabId },
-        files: ["content.js"]
-      });
-    } catch {
-    }
-    await new Promise((resolve) => setTimeout(resolve, CONFIG.INJECTION_DELAY));
-    return await tryPing().catch(() => false);
   }
   function getMarkdownFormatOptions() {
-    const checkbox = document.getElementById("firstRowIsHeaderCheckbox");
-    if (!checkbox) return void 0;
-    return checkbox.checked ? void 0 : { firstRowIsHeader: false };
+    if (headerMode === "always") return { firstRowIsHeader: true };
+    if (headerMode === "never") return { firstRowIsHeader: false };
+    return void 0;
   }
   function downloadFile(format) {
     if (selectedTables.size === 0) {
@@ -803,20 +1303,32 @@ ${bodyRows.join("\n")}`;
     }
     const selectedTablesData = extractedTables.filter((table) => selectedTables.has(table.id));
     const sanitizedName = sanitizeFilename(pageTitle, CONFIG.MAX_FILENAME_LENGTH);
-    let content;
-    let mimeType;
+    let blob;
     let extension;
     if (format === "markdown") {
-      content = formatToMarkdown(selectedTablesData, getMarkdownFormatOptions());
-      mimeType = "text/markdown";
+      const content = formatToMarkdown(selectedTablesData, getMarkdownFormatOptions());
+      blob = new Blob([content], { type: "text/markdown;charset=utf-8" });
       extension = "md";
-    } else {
+    } else if (format === "csv") {
       const csvTables = formatToCSV(selectedTablesData, getMarkdownFormatOptions());
-      content = csvTables.join("\n\n");
-      mimeType = "text/csv";
+      const content = "\uFEFF" + csvTables.join("\n\n");
+      blob = new Blob([content], { type: "text/csv;charset=utf-8" });
       extension = "csv";
+    } else {
+      const extractOpts = getExtractOptions();
+      const bytes = buildXlsx(selectedTablesData, {
+        ...getMarkdownFormatOptions(),
+        fillMergedCells: extractOpts.fillMergedCells
+      });
+      const arrayBuffer = bytes.buffer.slice(
+        bytes.byteOffset,
+        bytes.byteOffset + bytes.byteLength
+      );
+      blob = new Blob([arrayBuffer], {
+        type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+      });
+      extension = "xlsx";
     }
-    const blob = new Blob([content], { type: mimeType });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
@@ -933,26 +1445,44 @@ ${bodyRows.join("\n")}`;
     }, 1e3);
   }
   async function loadTableData() {
-    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+    const tab = await tabsApi.getActiveTab();
+    if (!tab) {
+      throw new Error("No active tab found");
+    }
     pageTitle = tab.title || "tables";
     currentTabUrl = tab.url || "";
     currentDomain = extractDomain(tab.url || "");
     if (!isValidTabUrl(tab.url)) {
       throw new Error("Cannot extract tables from browser pages");
     }
-    const ready = await ensureContentScript(tab.id);
+    const ensureReady = () => contentScriptClient.ensureContentScriptInjected(
+      tab.id,
+      "content.js",
+      CONFIG.PING_TIMEOUT,
+      CONFIG.INJECTION_DELAY
+    );
+    const ready = await ensureReady();
     if (!ready) {
       throw new Error("Content script not available");
     }
+    const extractOptions = getExtractOptions();
     let response;
     try {
-      response = await sendMessageToTab(tab.id, { action: "extractTables" });
+      response = await contentScriptClient.extractTables(
+        tab.id,
+        CONFIG.SEND_MESSAGE_TIMEOUT,
+        extractOptions
+      );
     } catch (err) {
       const msg = err.message;
       if (msg.includes("Receiving end does not exist") || msg.includes("Could not establish connection") || msg.includes("sendMessage timeout")) {
-        const retryReady = await ensureContentScript(tab.id);
+        const retryReady = await ensureReady();
         if (!retryReady) throw err;
-        response = await sendMessageToTab(tab.id, { action: "extractTables" });
+        response = await contentScriptClient.extractTables(
+          tab.id,
+          CONFIG.SEND_MESSAGE_TIMEOUT,
+          extractOptions
+        );
       } else {
         throw err;
       }
@@ -966,8 +1496,9 @@ ${bodyRows.join("\n")}`;
       loadAllPatternPreferences()
     ]);
     const patternMatch = matchPatternPreferences(currentTabUrl, patternPrefs);
+    const effectiveDomainPrefs = prefsEnabled ? domainPrefs : null;
     const mergedPreferences = mergePreferenceSources(
-      domainPrefs,
+      effectiveDomainPrefs,
       { matched: patternMatch.matched, ids: patternMatch.tables },
       currentTables
     );
@@ -978,17 +1509,35 @@ ${bodyRows.join("\n")}`;
       patternIdCount: patternMatch.tables.size
     };
   }
+  function updateDomainBadge() {
+    const badge = document.getElementById("currentDomainBadge");
+    if (!badge) return;
+    if (currentDomain) {
+      badge.textContent = currentDomain;
+      badge.title = currentDomain;
+      badge.hidden = false;
+    } else if (currentTabUrl.toLowerCase().startsWith("file://")) {
+      badge.textContent = "local file";
+      badge.title = currentTabUrl;
+      badge.hidden = false;
+    } else {
+      badge.textContent = "";
+      badge.hidden = true;
+    }
+  }
   function createTablePreviewElement(table, tabId, savedPreferences) {
+    const isChecked = savedPreferences !== null ? savedPreferences.has(table.id) : true;
     const tableDiv = document.createElement("div");
-    tableDiv.className = "table-preview";
+    tableDiv.className = isChecked ? "table-preview" : "table-preview table-preview--unchecked";
     tableDiv.dataset.tableId = table.id;
     const label = document.createElement("label");
     label.className = "table-checkbox-label";
     const checkbox = document.createElement("input");
     checkbox.type = "checkbox";
     checkbox.className = "table-checkbox";
-    checkbox.checked = savedPreferences !== null ? savedPreferences.has(table.id) : true;
+    checkbox.checked = isChecked;
     checkbox.dataset.tableId = table.id;
+    checkbox.setAttribute("aria-label", `Select ${table.heading}`);
     const checkmark = document.createElement("span");
     checkmark.className = "checkmark";
     label.appendChild(checkbox);
@@ -998,11 +1547,16 @@ ${bodyRows.join("\n")}`;
     const heading = document.createElement("div");
     heading.className = "table-heading";
     heading.textContent = table.heading;
-    const rows = document.createElement("div");
-    rows.className = "table-rows";
-    rows.textContent = `${table.data.length} rows`;
+    heading.title = table.heading;
+    const rowCount = table.data.length;
+    const colCount = rowCount > 0 ? Math.max(...table.data.map((r) => r.length), 0) : 0;
+    const dims = document.createElement("div");
+    dims.className = "table-rows";
+    dims.textContent = `${rowCount}\xD7${colCount}`;
+    dims.title = `${rowCount} row${rowCount !== 1 ? "s" : ""}, ${colCount} column${colCount !== 1 ? "s" : ""}`;
+    dims.setAttribute("aria-label", dims.title);
     infoDiv.appendChild(heading);
-    infoDiv.appendChild(rows);
+    infoDiv.appendChild(dims);
     tableDiv.appendChild(label);
     tableDiv.appendChild(infoDiv);
     checkbox.addEventListener("change", (e) => {
@@ -1012,6 +1566,7 @@ ${bodyRows.join("\n")}`;
       } else {
         selectedTables.delete(table.id);
       }
+      tableDiv.classList.toggle("table-preview--unchecked", !target.checked);
       updateSelectAllCheckbox();
       updateSelectionCounter();
     });
@@ -1022,7 +1577,7 @@ ${bodyRows.join("\n")}`;
       }
     });
     tableDiv.addEventListener("mouseenter", () => {
-      sendMessageToTab(tabId, { action: "flashTable", tableId: table.id }, CONFIG.FLASH_TIMEOUT).catch(() => {
+      contentScriptClient.flashTable(tabId, table.id, CONFIG.FLASH_TIMEOUT).catch(() => {
         consecutiveHighlightFailures++;
         if (consecutiveHighlightFailures >= 3 && !highlightFailureNotificationShown) {
           showNotification("Table highlighting is not working. Try refreshing the page.", "warning", 5e3);
@@ -1031,7 +1586,7 @@ ${bodyRows.join("\n")}`;
       });
     });
     tableDiv.addEventListener("mouseleave", () => {
-      sendMessageToTab(tabId, { action: "unflashTable", tableId: table.id }, CONFIG.FLASH_TIMEOUT).catch(() => {
+      contentScriptClient.unflashTable(tabId, table.id, CONFIG.FLASH_TIMEOUT).catch(() => {
         consecutiveHighlightFailures++;
         if (consecutiveHighlightFailures >= 3 && !highlightFailureNotificationShown) {
           showNotification("Table highlighting is not working. Try refreshing the page.", "warning", 5e3);
@@ -1043,6 +1598,8 @@ ${bodyRows.join("\n")}`;
   }
   function setupSaveDomainButton() {
     const btn = getElementByIdTyped("saveDomainBtn");
+    const defaultLabel = btn.textContent?.trim() || "This domain";
+    let resetTimer;
     btn.addEventListener("click", async () => {
       if (!currentDomain) return;
       if (!canPersistDomainSelection(extractedTables.length)) {
@@ -1053,8 +1610,10 @@ ${bodyRows.join("\n")}`;
         await savePrefsEnabled(currentDomain, true);
         await savePreferences(currentDomain, selectedTables);
         btn.textContent = "Saved!";
-        setTimeout(() => {
-          btn.textContent = "Save domain";
+        if (resetTimer) clearTimeout(resetTimer);
+        resetTimer = setTimeout(() => {
+          btn.textContent = defaultLabel;
+          resetTimer = void 0;
         }, 1500);
       } catch (error) {
         const message = error.message || "Could not save preferences.";
@@ -1101,11 +1660,13 @@ ${bodyRows.join("\n")}`;
     try {
       const { tab, tables } = await loadTableData();
       extractedTables = tables;
+      updateDomainBadge();
       if (refreshBtnEl) refreshBtnEl.disabled = false;
       if (tables.length === 0) {
         statusDiv.textContent = "No tables found on this page.";
         statusDiv.className = "status warning";
         tableList.classList.add("visible");
+        document.querySelector(".footer").classList.remove("visible");
         savePreferenceSection.hidden = true;
         saveDomainBtn.disabled = true;
         return;
@@ -1166,6 +1727,7 @@ ${bodyRows.join("\n")}`;
         saveBtn.addEventListener("click", savePatternBtnHandler);
       }
     } catch (error) {
+      updateDomainBadge();
       const msg = error.message || "";
       const isExtractTransport = msg.includes("Receiving end does not exist") || msg.includes("Could not establish connection") || msg.includes("sendMessage timeout");
       statusDiv.textContent = isExtractTransport ? "Could not extract tables (timeout or connection). Refresh the page and try again." : "Error: Please refresh the page and try again.";
@@ -1188,7 +1750,8 @@ ${bodyRows.join("\n")}`;
     const counter = getElementById("selectionCounter");
     const count = selectedTables.size;
     const total = extractedTables.length;
-    counter.textContent = `tables selected: ${count}/${total}`;
+    counter.textContent = `${count} / ${total}`;
+    counter.title = `${count} of ${total} tables selected`;
     const copyBtn = getElementByIdTyped("copyBtn");
     const downloadBtn = getElementByIdTyped("downloadBtn");
     const hasSelection = count > 0;
@@ -1202,6 +1765,35 @@ ${bodyRows.join("\n")}`;
       const savePreferenceSection = getElementById("savePreferenceSection");
       savePreferenceSection.classList.toggle("visible");
     });
+    const optionsHeading = document.getElementById("optionsHeading");
+    const optionsSection = document.getElementById("optionsSection");
+    if (optionsHeading && optionsSection) {
+      optionsHeading.addEventListener("click", () => {
+        const isVisible = optionsSection.classList.toggle("visible");
+        optionsHeading.setAttribute("aria-expanded", String(isVisible));
+      });
+    }
+    ["dropEmptyColumnsCheckbox", "fillMergedCellsCheckbox", "includeHiddenCheckbox"].forEach((id) => {
+      const input = document.getElementById(id);
+      if (input) {
+        input.addEventListener("change", () => {
+          void extractTables();
+        });
+      }
+    });
+    const headerButtons = document.querySelectorAll("#headerModeGroup .segmented-btn");
+    headerButtons.forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const mode = btn.dataset.headerMode;
+        if (mode !== "auto" && mode !== "always" && mode !== "never") return;
+        headerMode = mode;
+        headerButtons.forEach((other) => {
+          const isActive = other === btn;
+          other.classList.toggle("active", isActive);
+          other.setAttribute("aria-pressed", String(isActive));
+        });
+      });
+    });
     await extractTables();
     const copyBtn = getElementByIdTyped("copyBtn");
     const copyDropdown = getElementById("copyDropdown");
@@ -1211,6 +1803,7 @@ ${bodyRows.join("\n")}`;
     const downloadDropdown = getElementById("downloadDropdown");
     const downloadMarkdownBtn = getElementByIdTyped("downloadMarkdownBtn");
     const downloadCsvBtn = getElementByIdTyped("downloadCsvBtn");
+    const downloadXlsxBtn = getElementByIdTyped("downloadXlsxBtn");
     copyBtn.addEventListener("click", () => {
       if (copyBtn.disabled) return;
       closeDownloadDropdown();
@@ -1245,6 +1838,12 @@ ${bodyRows.join("\n")}`;
         downloadFile("csv");
       }
     });
+    downloadXlsxBtn.addEventListener("click", () => {
+      closeDownloadDropdown();
+      if (selectedTables.size > 0) {
+        downloadFile("xlsx");
+      }
+    });
     document.addEventListener("click", (e) => {
       const clickInCopyDropdown = copyDropdown.contains(e.target);
       const clickInCopyButton = copyBtn.contains(e.target);
@@ -1273,6 +1872,7 @@ ${bodyRows.join("\n")}`;
         const checkbox = checkboxEl;
         const tableId = checkbox.dataset.tableId;
         checkbox.checked = checked;
+        checkbox.closest(".table-preview")?.classList.toggle("table-preview--unchecked", !checked);
         if (checked) {
           selectedTables.add(tableId);
         } else {
@@ -1315,25 +1915,32 @@ ${bodyRows.join("\n")}`;
       }
     });
     getElementById("domainPrefsTab").addEventListener("click", () => {
-      getElementById("domainPrefsTab").classList.add("active");
-      getElementById("patternPrefsTab").classList.remove("active");
+      const domainTab = getElementById("domainPrefsTab");
+      const patternTab = getElementById("patternPrefsTab");
+      domainTab.classList.add("active");
+      domainTab.setAttribute("aria-selected", "true");
+      patternTab.classList.remove("active");
+      patternTab.setAttribute("aria-selected", "false");
       getElementById("domainPrefsList").style.display = "block";
       getElementById("patternPrefsList").style.display = "none";
     });
     getElementById("patternPrefsTab").addEventListener("click", () => {
-      getElementById("patternPrefsTab").classList.add("active");
-      getElementById("domainPrefsTab").classList.remove("active");
+      const domainTab = getElementById("domainPrefsTab");
+      const patternTab = getElementById("patternPrefsTab");
+      patternTab.classList.add("active");
+      patternTab.setAttribute("aria-selected", "true");
+      domainTab.classList.remove("active");
+      domainTab.setAttribute("aria-selected", "false");
       getElementById("patternPrefsList").style.display = "block";
       getElementById("domainPrefsList").style.display = "none";
     });
     window.addEventListener("beforeunload", () => {
-      chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
-        if (tabs[0]?.id && tabs[0].url && isValidTabUrl(tabs[0].url)) {
-          chrome.tabs.sendMessage(tabs[0].id, { action: "clearAllHighlights" }, () => {
-            if (chrome.runtime.lastError) {
-            }
+      tabsApi.getActiveTab().then((tab) => {
+        if (tab?.id && tab.url && isValidTabUrl(tab.url)) {
+          contentScriptClient.clearHighlights(tab.id).catch(() => {
           });
         }
+      }).catch(() => {
       });
     });
   });

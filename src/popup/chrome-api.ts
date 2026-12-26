@@ -65,11 +65,11 @@ class RealChromeStorage implements ChromeStorage {
   }
 
   set(items: Record<string, unknown>, callback?: () => void): void {
-    chrome.storage.sync.set(items, callback);
+    chrome.storage.sync.set(items, callback ?? (() => {}));
   }
 
   remove(keys: string | string[], callback?: () => void): void {
-    chrome.storage.sync.remove(keys, callback);
+    chrome.storage.sync.remove(keys, callback ?? (() => {}));
   }
 }
 
@@ -91,7 +91,9 @@ class RealChromeScripting implements ChromeScripting {
     injection: chrome.scripting.ScriptInjection<[string], any>,
     callback?: () => void
   ): void {
-    chrome.scripting.executeScript(injection, callback);
+    chrome.scripting.executeScript(injection, () => {
+      callback?.();
+    });
   }
 }
 
@@ -203,7 +205,7 @@ export class TabsAPI {
   async sendMessage(
     tabId: number,
     message: unknown,
-    timeout = CONFIG.SEND_MESSAGE_TIMEOUT
+    timeout: number = CONFIG.SEND_MESSAGE_TIMEOUT
   ): Promise<unknown> {
     return new Promise((resolve, reject) => {
       let timer: ReturnType<typeof setTimeout> | undefined;
@@ -262,8 +264,17 @@ export interface PingMessage {
   action: 'ping';
 }
 
+export interface ExtractOptions {
+  includeHidden?: boolean;
+  fillMergedCells?: boolean;
+  dropEmptyColumns?: boolean;
+  stitchSplitTables?: boolean;
+  inferIconColumns?: boolean;
+}
+
 export interface ExtractTablesMessage {
   action: 'extractTables';
+  options?: ExtractOptions;
 }
 
 export interface FlashTableMessage {
@@ -343,33 +354,47 @@ export class ContentScriptClient {
   /**
    * Extracts tables from the content script
    */
-  async extractTables(tabId: number, timeout = 2000): Promise<ExtractTablesResponse> {
-    const response = await this.tabs.sendMessage(
-      tabId,
-      { action: 'extractTables' },
-      timeout
-    );
+  async extractTables(
+    tabId: number,
+    timeout: number = CONFIG.SEND_MESSAGE_TIMEOUT,
+    options?: ExtractOptions
+  ): Promise<ExtractTablesResponse> {
+    const message: ExtractTablesMessage = options
+      ? { action: 'extractTables', options }
+      : { action: 'extractTables' };
+    const response = await this.tabs.sendMessage(tabId, message, timeout);
     return response as ExtractTablesResponse;
   }
 
   /**
    * Flashes a table in the content page
    */
-  async flashTable(tabId: number, tableId: string): Promise<void> {
-    await this.tabs.sendMessage(tabId, { action: 'flashTable', tableId });
+  async flashTable(
+    tabId: number,
+    tableId: string,
+    timeout: number = CONFIG.SEND_MESSAGE_TIMEOUT
+  ): Promise<void> {
+    await this.tabs.sendMessage(tabId, { action: 'flashTable', tableId }, timeout);
   }
 
   /**
    * Unflashes a table in the content page
    */
-  async unflashTable(tabId: number, tableId: string): Promise<void> {
-    await this.tabs.sendMessage(tabId, { action: 'unflashTable', tableId });
+  async unflashTable(
+    tabId: number,
+    tableId: string,
+    timeout: number = CONFIG.SEND_MESSAGE_TIMEOUT
+  ): Promise<void> {
+    await this.tabs.sendMessage(tabId, { action: 'unflashTable', tableId }, timeout);
   }
 
   /**
    * Clears all highlights in the content page
    */
-  async clearHighlights(tabId: number): Promise<void> {
-    await this.tabs.sendMessage(tabId, { action: 'clearAllHighlights' });
+  async clearHighlights(
+    tabId: number,
+    timeout: number = CONFIG.SEND_MESSAGE_TIMEOUT
+  ): Promise<void> {
+    await this.tabs.sendMessage(tabId, { action: 'clearAllHighlights' }, timeout);
   }
 }

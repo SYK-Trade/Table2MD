@@ -12,7 +12,9 @@ import {
   unflashTable as unflashTableElement,
   clearAllHighlights,
   createDebouncedHighlight,
-  type ExtractedTable
+  createPerTableDebouncedHighlight,
+  type ExtractedTable,
+  type ExtractOptions
 } from './table-extractor';
 
 // Unique namespace to prevent conflicts with other extensions
@@ -24,10 +26,11 @@ interface WindowWithTable2MD extends Window {
   '__table2md_6f8a9b2c__headingCache': Element[] | null;
   '__table2md_6f8a9b2c__cachedTables': HTMLTableElement[];
   '__table2md_6f8a9b2c__tableMap': Map<string, HTMLTableElement>;
+  '__table2md_6f8a9b2c__lastFlashedTableId': string | null;
   '__table2md_6f8a9b2c__debouncedFlash': ((tableId: string) => void) & { clear: () => void };
-  '__table2md_6f8a9b2c__debouncedUnflash': ((tableId: string) => void) & { clear: () => void };
+  '__table2md_6f8a9b2c__debouncedUnflash': ((tableId: string) => void) & { clear: (tableId?: string) => void };
   '__table2md_6f8a9b2c__onMessage': (
-    request: { action?: string; tableId?: string },
+    request: { action?: string; tableId?: string; options?: ExtractOptions },
     sender: unknown,
     sendResponse: (response?: unknown) => void
   ) => boolean;
@@ -45,13 +48,16 @@ if (!(NS + 'tableMap' in window)) {
 if (!(NS + 'headingCache' in window)) {
   window[NS + 'headingCache'] = null;
 }
+if (!(NS + 'lastFlashedTableId' in window)) {
+  window[NS + 'lastFlashedTableId'] = null;
+}
 
 /**
  * Extracts all tables from the document (and same-origin iframes).
  * Caches fingerprint → element map for highlight lookups.
  */
-function extractTables(): ExtractedTable[] {
-  const tables = extractTablesFromDocument();
+function extractTables(options?: ExtractOptions): ExtractedTable[] {
+  const tables = extractTablesFromDocument(document, options);
   const tableMap = new Map<string, HTMLTableElement>();
 
   // Build map from elements marked during extract (main doc + same-origin iframes)
@@ -65,6 +71,7 @@ function extractTables(): ExtractedTable[] {
   window[NS + 'tableMap'] = tableMap;
   window[NS + 'cachedTables'] = Array.from(tableMap.values());
   window[NS + 'headingCache'] = null;
+  window[NS + 'lastFlashedTableId'] = null;
 
   return tables;
 }
@@ -86,9 +93,21 @@ function getTableByIdWithCache(tableId: string): HTMLTableElement | undefined {
 function flashTable(tableId: string): void {
   const table = getTableByIdWithCache(tableId);
 
-  if (table) {
-    flashTableElement(table);
+  if (!table) return;
+
+  // Cancel any pending unflash for this table so re-hovering keeps the flash
+  window['__table2md_6f8a9b2c__debouncedUnflash']?.clear(tableId);
+
+  const previousId = window['__table2md_6f8a9b2c__lastFlashedTableId'];
+  if (previousId && previousId !== tableId) {
+    const previousTable = getTableByIdWithCache(previousId);
+    if (previousTable) {
+      unflashTableElement(previousTable);
+    }
   }
+
+  flashTableElement(table);
+  window['__table2md_6f8a9b2c__lastFlashedTableId'] = tableId;
 }
 
 /**
@@ -100,18 +119,30 @@ function unflashTable(tableId: string): void {
   if (table) {
     unflashTableElement(table);
   }
+
+  if (window['__table2md_6f8a9b2c__lastFlashedTableId'] === tableId) {
+    window['__table2md_6f8a9b2c__lastFlashedTableId'] = null;
+  }
 }
 
-// Initialize debounced highlight functions
-if (!(NS + 'debouncedFlash' in window)) {
-  window[NS + 'debouncedFlash'] = createDebouncedHighlight(flashTable);
-  window[NS + 'debouncedUnflash'] = createDebouncedHighlight(unflashTable);
+// Initialize (or reset on re-injection) debounced highlight functions
+if (NS + 'debouncedFlash' in window) {
+  window['__table2md_6f8a9b2c__debouncedFlash']?.clear();
 }
+if (NS + 'debouncedUnflash' in window) {
+  window['__table2md_6f8a9b2c__debouncedUnflash']?.clear();
+}
+window['__table2md_6f8a9b2c__debouncedFlash'] = createDebouncedHighlight(flashTable);
+window['__table2md_6f8a9b2c__debouncedUnflash'] = createPerTableDebouncedHighlight(unflashTable);
 
 /**
  * Clears all highlights and styles from all table elements.
  */
 function clearAllHighlightsFromCache(): void {
+  window['__table2md_6f8a9b2c__debouncedFlash']?.clear();
+  window['__table2md_6f8a9b2c__debouncedUnflash']?.clear();
+  window['__table2md_6f8a9b2c__lastFlashedTableId'] = null;
+
   const map = window[NS + 'tableMap'] as Map<string, HTMLTableElement>;
   const cached = map && map.size > 0
     ? Array.from(map.values())
@@ -128,7 +159,7 @@ injectFlashStyles();
  * / flash do not run twice.
  */
 function handleContentMessage(
-  request: { action?: string; tableId?: string },
+  request: { action?: string; tableId?: string; options?: ExtractOptions },
   _sender: unknown,
   sendResponse: (response?: unknown) => void
 ): boolean {
@@ -138,7 +169,7 @@ function handleContentMessage(
   }
 
   if (request.action === 'extractTables') {
-    const tables = extractTables();
+    const tables = extractTables(request.options);
     sendResponse({ tables });
   }
 

@@ -6,7 +6,7 @@
  * NOT captured from a live run of extractTableData / formatToMarkdown.
  *
  * Scope: lock **current product behavior** (tests only).
- * - display-none tables are included (no visibility filter)
+ * - display-none tables are excluded by default (included with `{ includeHidden: true }`)
  * - SPA inject is found when extract is re-run after DOM append
  * - same-origin iframe tables ARE found via contentDocument walk
  *
@@ -182,12 +182,12 @@ export const P2_FIXTURES: readonly P2FixtureEntry[] = [
     id: 'display-none',
     file: '08-completeness.html',
     kind: 'export',
-    risk: 'Table in display:none panel — currently still exported (no visibility filter)',
+    risk: 'Table in display:none panel — excluded by default, included with includeHidden',
     heading: displayNoneHeading,
     expectedFirstRowIsHeader: true,
     expectedGrid: displayNoneGrid,
     expectedMarkdown: displayNoneMarkdown,
-    mustIncludeInDocument: true,
+    mustIncludeInDocument: false,
     mustContain: [
       '| Metric | Value |',
       '| Hidden Alpha | 11 |',
@@ -199,7 +199,7 @@ export const P2_FIXTURES: readonly P2FixtureEntry[] = [
     id: 'late-spa-inject',
     file: '08-completeness.html',
     kind: 'spa-inject',
-    risk: 'Table added after load — re-call extract finds it (UI rescan still a product gap)',
+    risk: 'Table added after load — re-call extract (or popup Refresh button) finds it',
     heading: spaHeading,
     expectedFirstRowIsHeader: true,
     expectedGrid: spaGrid,

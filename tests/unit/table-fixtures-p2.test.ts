@@ -66,8 +66,8 @@ function countMdColumns(line: string): number {
   return trimmed.slice(1, -1).split(' | ').length;
 }
 
-function extractedDomIds(): string[] {
-  const extracted = extractTablesFromDocument();
+function extractedDomIds(options?: { includeHidden?: boolean }): string[] {
+  const extracted = extractTablesFromDocument(document, options);
   const idSet = new Set(extracted.map(t => t.id));
   return Array.from(document.querySelectorAll('table'))
     .filter(t => {
@@ -173,8 +173,8 @@ describe('P2 table fixtures (completeness and scale)', () => {
     });
   }
 
-  describe('display-none document include', () => {
-    it('is included in extractTablesFromDocument (no visibility filter)', () => {
+  describe('display-none visibility filter', () => {
+    it('is excluded by default and included when includeHidden is true', () => {
       const fixture = P2_FIXTURES.find(f => f.id === 'display-none')!;
       document.body.innerHTML = loadGalleryHtml(fixture.file!);
 
@@ -186,9 +186,13 @@ describe('P2 table fixtures (completeness and scale)', () => {
           .display
       ).toBe('none');
 
-      const ids = extractedDomIds();
-      expect(ids).toContain('display-none');
-      expect(ids).toContain('completeness-keep');
+      const defaultIds = extractedDomIds();
+      expect(defaultIds).not.toContain('display-none');
+      expect(defaultIds).toContain('completeness-keep');
+
+      const withHiddenIds = extractedDomIds({ includeHidden: true });
+      expect(withHiddenIds).toContain('display-none');
+      expect(withHiddenIds).toContain('completeness-keep');
     });
   });
 
@@ -327,10 +331,10 @@ describe('P2 table fixtures (completeness and scale)', () => {
       expect(data.every(row => row.length === 4)).toBe(true);
     });
 
-    it('display-none is not filtered like role=presentation', () => {
+    it('display-none is hidden by default and opt-in with includeHidden', () => {
       document.body.innerHTML = loadGalleryHtml('08-completeness.html');
-      const ids = extractedDomIds();
-      expect(ids).toContain('display-none');
+      expect(extractedDomIds()).not.toContain('display-none');
+      expect(extractedDomIds({ includeHidden: true })).toContain('display-none');
     });
   });
 });

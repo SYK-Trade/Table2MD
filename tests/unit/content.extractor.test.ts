@@ -4,6 +4,8 @@
  */
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import {
   buildHeadingCache,
   findClosestHeading,
@@ -13,6 +15,9 @@ import {
   detectFirstRowIsHeader,
   countHeaderRows,
   mergeHeaderRows,
+  dropEmptyColumnsFromGrid,
+  isElementOrAncestorHidden,
+  tryStitchSplitPaneTable,
   getTableById,
   getTableByFingerprint,
   collectTablesFromDocument,
@@ -22,6 +27,7 @@ import {
   unflashTable,
   clearAllHighlights,
   createDebouncedHighlight,
+  createPerTableDebouncedHighlight,
   shouldIncludeTable,
   isPureLinkRowTable,
   CONFIG,
@@ -1507,5 +1513,668 @@ describe('createDebouncedHighlight', () => {
     vi.advanceTimersByTime(100);
 
     expect(callback).not.toHaveBeenCalled();
+  });
+});
+
+describe('createPerTableDebouncedHighlight', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('should keep independent timers for different table IDs', () => {
+    const callback = vi.fn();
+    const debounced = createPerTableDebouncedHighlight(callback, 100);
+
+    debounced('a');
+    vi.advanceTimersByTime(50);
+    debounced('b');
+
+    vi.advanceTimersByTime(50);
+    expect(callback).toHaveBeenCalledTimes(1);
+    expect(callback).toHaveBeenCalledWith('a');
+
+    vi.advanceTimersByTime(50);
+    expect(callback).toHaveBeenCalledTimes(2);
+    expect(callback).toHaveBeenCalledWith('b');
+  });
+
+  it('should coalesce rapid calls for the same table ID', () => {
+    const callback = vi.fn();
+    const debounced = createPerTableDebouncedHighlight(callback, 100);
+
+    debounced('a');
+    vi.advanceTimersByTime(50);
+    debounced('a');
+    vi.advanceTimersByTime(50);
+
+    expect(callback).not.toHaveBeenCalled();
+
+    vi.advanceTimersByTime(50);
+    expect(callback).toHaveBeenCalledTimes(1);
+    expect(callback).toHaveBeenCalledWith('a');
+  });
+
+  it('should clear only the specified table ID', () => {
+    const callback = vi.fn();
+    const debounced = createPerTableDebouncedHighlight(callback, 100);
+
+    debounced('a');
+    debounced('b');
+    debounced.clear('a');
+
+    vi.advanceTimersByTime(100);
+    expect(callback).toHaveBeenCalledTimes(1);
+    expect(callback).toHaveBeenCalledWith('b');
+  });
+
+  it('should clear all pending timers when called without an ID', () => {
+    const callback = vi.fn();
+    const debounced = createPerTableDebouncedHighlight(callback, 100);
+
+    debounced('a');
+    debounced('b');
+    debounced.clear();
+
+    vi.advanceTimersByTime(100);
+    expect(callback).not.toHaveBeenCalled();
+  });
+});
+
+describe('complex layout & Forex Factory generalized fixes', () => {
+  beforeEach(() => {
+    document.body.innerHTML = '';
+    document.head.innerHTML = '';
+  });
+
+  describe('visibility filtering (table, tr, td, ancestors)', () => {
+    it('excludes tables hidden directly or via ancestor display:none / hidden / aria-hidden', () => {
+      document.body.innerHTML = `
+        <div style="display:none"><table id="t1"><tr><td>A</td><td>B</td></tr></table></div>
+        <div hidden><table id="t2"><tr><td>C</td><td>D</td></tr></table></div>
+        <div aria-hidden="true"><table id="t3"><tr><td>E</td><td>F</td></tr></table></div>
+        <table id="t4" style="visibility:hidden"><tr><td>G</td><td>H</td></tr></table>
+        <table id="keep"><tr><td>Live</td><td>1</td></tr></table>
+      `;
+
+      const defaultTables = extractTablesFromDocument();
+      expect(defaultTables).toHaveLength(1);
+      expect(defaultTables[0].data).toEqual([['Live', '1']]);
+
+      expect(isElementOrAncestorHidden(document.getElementById('t1')!)).toBe(true);
+      expect(isElementOrAncestorHidden(document.getElementById('keep')!)).toBe(false);
+
+      const withHidden = extractTablesFromDocument(document, { includeHidden: true });
+      expect(withHidden).toHaveLength(5);
+    });
+
+    it('skips hidden responsive duplicate thead rows and syncs countHeaderRows + detectFirstRowIsHeader', () => {
+      document.body.innerHTML = `
+        <table>
+          <thead>
+            <tr><th>Date</th><th>Time</th><th>Currency</th><th>Event</th><th>Actual</th></tr>
+            <tr style="display:none"><th colspan="4">5:41pm</th><th>Actual</th></tr>
+          </thead>
+          <tbody>
+            <tr style="display:none"><td colspan="5">Day Breaker</td></tr>
+            <tr><td>Mon</td><td>9am</td><td>USD</td><td>CPI</td><td>3.0%</td></tr>
+          </tbody>
+        </table>
+      `;
+
+      const table = document.querySelector('table') as HTMLTableElement;
+      expect(countHeaderRows(table)).toBe(1);
+      expect(detectFirstRowIsHeader(table)).toBe(true);
+      expect(extractTableData(table)).toEqual([
+        ['Date', 'Time', 'Currency', 'Event', 'Actual'],
+        ['Mon', '9am', 'USD', 'CPI', '3.0%']
+      ]);
+    });
+
+    it('skips hidden cells within visible rows', () => {
+      document.body.innerHTML = `
+        <table>
+          <thead><tr><th>Name</th><th style="display:none">Mobile</th><th>Score</th></tr></thead>
+          <tbody><tr><td>Alice</td><td style="display:none">M1</td><td>95</td></tr></tbody>
+        </table>
+      `;
+
+      const table = document.querySelector('table') as HTMLTableElement;
+      expect(extractTableData(table)).toEqual([
+        ['Name', 'Score'],
+        ['Alice', '95']
+      ]);
+    });
+  });
+
+  describe('form action button filtering', () => {
+    it('ignores button/submit/reset/image inputs while keeping text inputs and th buttons', () => {
+      document.body.innerHTML = `
+        <table id="overlay-controls">
+          <tfoot><tr><td colspan="3"></td></tr></tfoot>
+          <tbody><tr><td>
+            <input type="submit" value="Log In">
+            <input type="button" value="Exit">
+            <input type="reset" value="Reset">
+          </td></tr></tbody>
+        </table>
+        <table id="data-table">
+          <thead><tr><th><button type="button">Metric</button></th><th>Input</th></tr></thead>
+          <tbody><tr><td>Rate</td><td><input type="text" value="4.25%"></td></tr></tbody>
+        </table>
+      `;
+
+      const extracted = extractTablesFromDocument();
+      expect(extracted).toHaveLength(1);
+      expect(extracted[0].data).toEqual([
+        ['Metric', 'Input'],
+        ['Rate', '4.25%']
+      ]);
+    });
+  });
+
+  describe('empty spacer / borderfix row dropping', () => {
+    it('drops leading and interior all-empty rows without breaking header detection or rowspan', () => {
+      document.body.innerHTML = `
+        <table>
+          <thead>
+            <tr><td></td><td></td><td></td></tr>
+            <tr><th>Group</th><th>Item</th><th>Qty</th></tr>
+          </thead>
+          <tbody>
+            <tr class="borderfix"><td></td></tr>
+            <tr><td rowspan="2">Fruit</td><td>Apple</td><td>3</td></tr>
+            <tr><td>Banana</td><td>5</td></tr>
+            <tr><td></td><td></td><td></td></tr>
+            <tr><td>Veg</td><td>Carrot</td><td>2</td></tr>
+          </tbody>
+        </table>
+      `;
+
+      const table = document.querySelector('table') as HTMLTableElement;
+      expect(detectFirstRowIsHeader(table)).toBe(true);
+      expect(extractTableData(table)).toEqual([
+        ['Group', 'Item', 'Qty'],
+        ['Fruit', 'Apple', '3'],
+        ['', 'Banana', '5'],
+        ['Veg', 'Carrot', '2']
+      ]);
+    });
+
+    it('skips leading blank spacer tr with empty tds in all-td header detection', () => {
+      document.body.innerHTML = `
+        <table>
+          <tr><td></td><td></td></tr>
+          <tr><th>A</th><th>B</th></tr>
+          <tr><td>1</td><td>2</td></tr>
+        </table>
+      `;
+
+      const table = document.querySelector('table') as HTMLTableElement;
+      expect(detectFirstRowIsHeader(table)).toBe(true);
+      expect(extractTableData(table)).toEqual([
+        ['A', 'B'],
+        ['1', '2']
+      ]);
+    });
+  });
+
+  describe('heading scoping boundaries', () => {
+    it('does not leak page heading into a dialog/popover table without its own heading', () => {
+      document.body.innerHTML = `
+        <h2>Jul 1, 2024 - Aug 31, 2024</h2>
+        <div role="dialog">
+          <table id="modal-table"><tr><td>A</td><td>B</td></tr></table>
+        </div>
+        <div role="dialog">
+          <h3>Filter Options</h3>
+          <table id="titled-modal"><tr><td>C</td><td>D</td></tr></table>
+        </div>
+        <table id="page-table"><tr><td>E</td><td>F</td></tr></table>
+      `;
+
+      const headings = buildHeadingCache();
+      expect(resolveTableHeading(document.getElementById('modal-table') as HTMLTableElement, headings))
+        .toBe('Untitled Table');
+      expect(resolveTableHeading(document.getElementById('titled-modal') as HTMLTableElement, headings))
+        .toBe('Filter Options');
+      // Regular page table must NOT steal "Filter Options" from inside the dialog above it
+      expect(resolveTableHeading(document.getElementById('page-table') as HTMLTableElement, headings))
+        .toBe('Jul 1, 2024 - Aug 31, 2024');
+    });
+
+    it('skips hidden headings and bounds hidden tables when includeHidden is true', () => {
+      document.body.innerHTML = `
+        <h2>Visible Section</h2>
+        <h2 style="display:none">Hidden Heading</h2>
+        <table id="visible"><tr><td>1</td><td>2</td></tr></table>
+        <div style="display:none">
+          <table id="hidden-no-heading"><tr><td>3</td><td>4</td></tr></table>
+        </div>
+      `;
+
+      const headings = buildHeadingCache();
+      expect(resolveTableHeading(document.getElementById('visible') as HTMLTableElement, headings))
+        .toBe('Visible Section');
+      expect(
+        resolveTableHeading(
+          document.getElementById('hidden-no-heading') as HTMLTableElement,
+          headings,
+          { includeHidden: true }
+        )
+      ).toBe('Untitled Table');
+    });
+  });
+
+  describe('accessible labels for icons', () => {
+    it('reads svg aria-label, svg title, and empty role=img aria-label without polluting a[title]', () => {
+      document.body.innerHTML = `
+        <table>
+          <tr>
+            <td><svg aria-label="Alert icon"></svg></td>
+            <td><svg><title>Chart</title></svg></td>
+            <td><span role="img" aria-label="High"></span></td>
+            <td><a title="Open Detail"><img src="icon.svg"></a></td>
+          </tr>
+        </table>
+      `;
+
+      const table = document.querySelector('table') as HTMLTableElement;
+      expect(extractTableData(table)).toEqual([
+        ['Alert icon', 'Chart', 'High', '']
+      ]);
+    });
+  });
+
+  describe('fillMergedCells and dropEmptyColumns', () => {
+    it('repeats origin values across rowspan and colspan when fillMergedCells is true', () => {
+      document.body.innerHTML = `
+        <table>
+          <thead>
+            <tr><th rowspan="2">Day</th><th colspan="2">Metrics</th></tr>
+            <tr><th>Actual</th><th>Forecast</th></tr>
+          </thead>
+          <tbody>
+            <tr><td rowspan="2">Mon</td><td>1%</td><td>2%</td></tr>
+            <tr><td>3%</td><td>4%</td></tr>
+          </tbody>
+        </table>
+      `;
+
+      const table = document.querySelector('table') as HTMLTableElement;
+      expect(extractTableData(table, { fillMergedCells: true })).toEqual([
+        ['Day', 'Metrics Actual', 'Metrics Forecast'],
+        ['Mon', '1%', '2%'],
+        ['Mon', '3%', '4%']
+      ]);
+      // Default remains origin-only
+      expect(extractTableData(table)).toEqual([
+        ['Day', 'Metrics Actual', 'Forecast'],
+        ['Mon', '1%', '2%'],
+        ['', '3%', '4%']
+      ]);
+    });
+
+    it('drops columns empty across every row, and empty-body icon columns when skipFirstRow is true', () => {
+      expect(
+        dropEmptyColumnsFromGrid([
+          ['Date', '', 'Event', ''],
+          ['Mon', '', 'CPI', '']
+        ])
+      ).toEqual([
+        ['Date', 'Event'],
+        ['Mon', 'CPI']
+      ]);
+      expect(
+        dropEmptyColumnsFromGrid(
+          [
+            ['Date', 'Alerts', '', 'Detail', 'Actual'],
+            ['Mon', '', 'CPI', '', '3.0%']
+          ],
+          true
+        )
+      ).toEqual([
+        ['Date', '', 'Actual'],
+        ['Mon', 'CPI', '3.0%']
+      ]);
+      expect(dropEmptyColumnsFromGrid([['', ''], [' ', '']])).toEqual([]);
+    });
+  });
+
+  describe('tryStitchSplitPaneTable', () => {
+    it('stitches a 1x2 wrapper holding a row-label table and matching data table (with blank corner row)', () => {
+      document.body.innerHTML = `
+        <h2>Scanner</h2>
+        <table id="outer">
+          <tbody>
+            <tr>
+              <td>
+                <table id="labels">
+                  <tbody>
+                    <tr><td></td></tr>
+                    <tr><td>Bid</td></tr>
+                    <tr><td>Pip Chg</td></tr>
+                  </tbody>
+                </table>
+              </td>
+              <td>
+                <table id="values">
+                  <tbody>
+                    <tr><td>EUR/USD</td><td>GBP/USD</td></tr>
+                    <tr><td>1.07007</td><td>1.27861</td></tr>
+                    <tr><td>+12</td><td>-5</td></tr>
+                  </tbody>
+                </table>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      `;
+
+      const outer = document.getElementById('outer') as HTMLTableElement;
+      const stitched = tryStitchSplitPaneTable(outer);
+      expect(stitched).not.toBeNull();
+      expect(stitched!.data).toEqual([
+        ['', 'EUR/USD', 'GBP/USD'],
+        ['Bid', '1.07007', '1.27861'],
+        ['Pip Chg', '+12', '-5']
+      ]);
+
+      const extracted = extractTablesFromDocument();
+      expect(extracted).toHaveLength(1);
+      expect(extracted[0].heading).toBe('Scanner');
+      expect(extracted[0].data).toEqual(stitched!.data);
+
+      // Opt-out emits the two inner tables separately
+      const unstitched = extractTablesFromDocument(document, { stitchSplitTables: false });
+      expect(unstitched).toHaveLength(2);
+    });
+
+    it('does not stitch mismatched row counts or wide left panes', () => {
+      document.body.innerHTML = `
+        <table id="mismatch">
+          <tr>
+            <td><table><tr><td>A</td></tr><tr><td>B</td></tr></table></td>
+            <td><table><tr><td>1</td><td>2</td></tr></table></td>
+          </tr>
+        </table>
+        <table id="wide-left">
+          <tr>
+            <td><table><tr><td>A</td><td>B</td><td>C</td></tr><tr><td>D</td><td>E</td><td>F</td></tr></table></td>
+            <td><table><tr><td>1</td><td>2</td></tr><tr><td>3</td><td>4</td></tr></table></td>
+          </tr>
+        </table>
+      `;
+
+      expect(tryStitchSplitPaneTable(document.getElementById('mismatch') as HTMLTableElement)).toBeNull();
+      expect(tryStitchSplitPaneTable(document.getElementById('wide-left') as HTMLTableElement)).toBeNull();
+    });
+  });
+
+  describe('Forex Factory HTML regression', () => {
+    const htmlPath = join(
+      process.cwd(),
+      'Forex Factory _ Global markets for the smart money..html'
+    );
+
+    it.skipIf(!existsSync(htmlPath))('excludes hidden overlays, fixes responsive thead merge, drops borderfix, stitches Scanner, and fills rowspans', () => {
+      const html = readFileSync(htmlPath, 'utf8');
+      const parsed = new DOMParser().parseFromString(html, 'text/html');
+      document.body.innerHTML = parsed.body.innerHTML;
+
+      // Simulate the external stylesheet rules (ff.css) that hide responsive duplicates & overlays
+      document
+        .querySelectorAll<HTMLElement>('.hidden, .calendar__header--mobile, .calendar__row--day-breaker')
+        .forEach(el => {
+          el.style.display = 'none';
+        });
+
+      const tables = extractTablesFromDocument();
+      // Overlay button bars (search-overlay, account-overlay) must not appear
+      expect(tables.some(t => t.data.flat().includes('Log In'))).toBe(false);
+      expect(tables.some(t => t.data.flat().includes('Exit'))).toBe(false);
+
+      // Scanner 1x2 wrapper stitches both inner tables into a single entry
+      const scannerTables = tables.filter(t => t.heading === 'Scanner');
+      expect(scannerTables).toHaveLength(1);
+      expect(scannerTables[0].data[0]).toEqual([
+        '',
+        'EUR/USD',
+        'GBP/USD',
+        'USD/JPY',
+        'USD/CHF',
+        'USD/CAD',
+        'AUD/USD',
+        'NZD/USD',
+        'Gold/USD'
+      ]);
+
+      const yesterday = tables.find(t => t.heading === 'Yesterday: Dec 25');
+      expect(yesterday).toBeDefined();
+      // Desktop header must NOT merge the hidden mobile header ("Date 5:41pm" / duplicate "Actual")
+      expect(yesterday!.data[0]).toEqual([
+        'Date',
+        '5:41pm',
+        'Currency',
+        'Impact',
+        '',
+        'Alerts',
+        'Detail',
+        'Actual',
+        'Forecast',
+        'Previous',
+        'Graph'
+      ]);
+      // No all-empty borderfix row and no day-breaker row; header + 13 events = 14 rows
+      expect(yesterday!.data).toHaveLength(14);
+      expect(yesterday!.data[1][0]).toBe('Fri Dec 25');
+      expect(yesterday!.data[1][3]).toBe('gra');
+      expect(yesterday!.data[2][0]).toBe('');
+      expect(yesterday!.data[3][3]).toBe('ora');
+      expect(yesterday!.data[3][4]).toBe('Tokyo Core CPI y/y');
+      expect(yesterday!.data[3][7]).toBe('3.1%');
+      // Col-0 rowspan="13" is preserved for grouped Excel row shading & merges
+      expect(yesterday!.merges).toContainEqual({ s: { r: 1, c: 0 }, e: { r: 13, c: 0 } });
+
+      // Re-extract the calendar table element directly for span-fill & empty-column options
+      const allDomTables = Array.from(document.querySelectorAll<HTMLTableElement>('table'));
+      const yesterdayEl = allDomTables.find(t => t.dataset.table2mdId === yesterday!.id);
+      expect(yesterdayEl).toBeDefined();
+
+      // With fillMergedCells, Fri Dec 25 repeats across all 13 event rows
+      const filled = extractTableData(yesterdayEl!, { fillMergedCells: true });
+      expect(filled).toHaveLength(14);
+      expect(filled.slice(1).every(row => row[0] === 'Fri Dec 25')).toBe(true);
+
+      // With dropEmptyColumns, blank-body Alerts / Detail / Graph columns are removed
+      // while inferred Impact and the untitled populated Event column are preserved
+      const compact = extractTableData(yesterdayEl!, { dropEmptyColumns: true });
+      expect(compact[0]).toEqual([
+        'Date',
+        '5:41pm',
+        'Currency',
+        'Impact',
+        '',
+        'Actual',
+        'Forecast',
+        'Previous'
+      ]);
+
+      // Opting out of icon inference drops Impact again
+      const compactNoIcons = extractTableData(yesterdayEl!, {
+        dropEmptyColumns: true,
+        inferIconColumns: false
+      });
+      expect(compactNoIcons[0]).toEqual([
+        'Date',
+        '5:41pm',
+        'Currency',
+        '',
+        'Actual',
+        'Forecast',
+        'Previous'
+      ]);
+    }, 20000);
+  });
+
+  describe('empty-text icon column inference', () => {
+    it('never runs inference when any body cell in the column has extracted text', () => {
+      document.body.innerHTML = `
+        <table>
+          <thead><tr><th>Status</th><th>Item</th></tr></thead>
+          <tbody>
+            <tr><td data-status="high"><span class="icon icon--red" title="High">OK</span></td><td>A</td></tr>
+            <tr><td data-status="low"><span class="icon icon--green" title="Low"></span></td><td>B</td></tr>
+          </tbody>
+        </table>
+      `;
+      const table = document.querySelector('table') as HTMLTableElement;
+      expect(extractTableData(table)).toEqual([
+        ['Status', 'Item'],
+        ['OK', 'A'],
+        ['', 'B']
+      ]);
+    });
+
+    it('infers Tier 1 title/aria-label on empty leaf elements when varying across column', () => {
+      document.body.innerHTML = `
+        <table>
+          <thead><tr><th>Impact</th><th>Event</th></tr></thead>
+          <tbody>
+            <tr><td><span class="dot" title="High Impact"></span></td><td>CPI</td></tr>
+            <tr><td><span class="dot" aria-label="Low Impact"></span></td><td>PMI</td></tr>
+          </tbody>
+        </table>
+      `;
+      const table = document.querySelector('table') as HTMLTableElement;
+      expect(extractTableData(table)).toEqual([
+        ['Impact', 'Event'],
+        ['High Impact', 'CPI'],
+        ['Low Impact', 'PMI']
+      ]);
+    });
+
+    it('infers Tier 2 semantic data-* attributes while ignoring data-id', () => {
+      document.body.innerHTML = `
+        <table>
+          <thead><tr><th>Ignored</th><th>State</th><th>Name</th></tr></thead>
+          <tbody>
+            <tr><td data-id="1"><span class="x"></span></td><td data-status="pass"><span class="x"></span></td><td>T1</td></tr>
+            <tr><td data-id="2"><span class="x"></span></td><td data-status="fail"><span class="x"></span></td><td>T2</td></tr>
+          </tbody>
+        </table>
+      `;
+      const table = document.querySelector('table') as HTMLTableElement;
+      expect(extractTableData(table)).toEqual([
+        ['Ignored', 'State', 'Name'],
+        ['', 'pass', 'T1'],
+        ['', 'fail', 'T2']
+      ]);
+    });
+
+    it('diffs class tokens with separator-aware prefix stripping and guards uniform/link/multi-leaf cells', () => {
+      document.body.innerHTML = `
+        <table>
+          <thead><tr><th>Impact</th><th>Color</th><th>Uniform</th><th>LinkAction</th><th>Multi</th><th>Name</th></tr></thead>
+          <tbody>
+            <tr>
+              <td><span class="icon icon--ff-impact-gra"></span></td>
+              <td><span class="dot green"></span></td>
+              <td><span class="icon icon--bell"></span></td>
+              <td><a href="/1" title="Open"><span class="icon icon--a"></span></a></td>
+              <td><i class="star on"></i><i class="star on"></i></td>
+              <td>R1</td>
+            </tr>
+            <tr>
+              <td><span class="icon icon--ff-impact-ora"></span></td>
+              <td><span class="dot gray"></span></td>
+              <td></td>
+              <td><a href="/2" title="Open"><span class="icon icon--b"></span></a></td>
+              <td><i class="star on"></i><i class="star off"></i></td>
+              <td>R2</td>
+            </tr>
+          </tbody>
+        </table>
+      `;
+      const table = document.querySelector('table') as HTMLTableElement;
+      expect(extractTableData(table)).toEqual([
+        ['Impact', 'Color', 'Uniform', 'LinkAction', 'Multi', 'Name'],
+        ['gra', 'green', '', '', '', 'R1'],
+        ['ora', 'gray', '', '', '', 'R2']
+      ]);
+      expect(extractTableData(table, { inferIconColumns: false })).toEqual([
+        ['Impact', 'Color', 'Uniform', 'LinkAction', 'Multi', 'Name'],
+        ['', '', '', '', '', 'R1'],
+        ['', '', '', '', '', 'R2']
+      ]);
+    });
+
+    it('infers Tier 4 SVG <use> fragment and img src filename stems', () => {
+      document.body.innerHTML = `
+        <table>
+          <thead><tr><th>Trend</th><th>Badge</th><th>Row</th></tr></thead>
+          <tbody>
+            <tr><td><svg><use href="icons.svg#arrow-up"></use></svg></td><td><img src="/assets/status-ok.png?v=1"></td><td>A</td></tr>
+            <tr><td><svg><use href="icons.svg#arrow-down"></use></svg></td><td><img src="/assets/status-err.png?v=1"></td><td>B</td></tr>
+          </tbody>
+        </table>
+      `;
+      const table = document.querySelector('table') as HTMLTableElement;
+      expect(extractTableData(table)).toEqual([
+        ['Trend', 'Badge', 'Row'],
+        ['up', 'ok', 'A'],
+        ['down', 'err', 'B']
+      ]);
+    });
+
+    it('infers Tier 5 computed pseudo content, background colors, and sprite positions', () => {
+      document.body.innerHTML = `
+        <table>
+          <thead><tr><th>Glyph</th><th>Color</th><th>Sprite</th><th>Row</th></tr></thead>
+          <tbody>
+            <tr>
+              <td><span class="glyph" data-row="1"></span></td>
+              <td><span style="background-color: rgb(239, 68, 68)"></span></td>
+              <td><span style="background-image: url(s.png); background-position: 0px 0px"></span></td>
+              <td>A</td>
+            </tr>
+            <tr>
+              <td><span class="glyph" data-row="2"></span></td>
+              <td><span style="background-color: rgb(34, 197, 94)"></span></td>
+              <td><span style="background-image: url(s.png); background-position: -16px 0px"></span></td>
+              <td>B</td>
+            </tr>
+          </tbody>
+        </table>
+      `;
+      const origGetComputedStyle = window.getComputedStyle.bind(window);
+      const spy = vi.spyOn(window, 'getComputedStyle').mockImplementation((el: Element, pseudo?: string | null) => {
+        if (pseudo === '::before') {
+          if (el.getAttribute('data-row') === '1') {
+            return { content: '"▲"' } as CSSStyleDeclaration;
+          }
+          if (el.getAttribute('data-row') === '2') {
+            return { content: '"▼"' } as CSSStyleDeclaration;
+          }
+          return { content: 'none' } as CSSStyleDeclaration;
+        }
+        return origGetComputedStyle(el, pseudo);
+      });
+
+      try {
+        const table = document.querySelector('table') as HTMLTableElement;
+        const rows = extractTableData(table);
+        expect(rows).toEqual([
+          ['Glyph', 'Color', 'Sprite', 'Row'],
+          ['▲', '#ef4444', 'icon-1', 'A'],
+          ['▼', '#22c55e', 'icon-2', 'B']
+        ]);
+      } finally {
+        spy.mockRestore();
+      }
+    });
   });
 });

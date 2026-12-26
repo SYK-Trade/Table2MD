@@ -307,12 +307,22 @@ export function escapeHtml(text: string): string {
  * Table data structure.
  * `id` is a stable content fingerprint (string), not a DOM index.
  */
+/**
+ * 0-indexed inclusive rectangular span for a merged cell (`rowspan`/`colspan`).
+ */
+export interface CellMerge {
+  s: { r: number; c: number };
+  e: { r: number; c: number };
+}
+
 export interface TableData {
   id: string;
   heading: string;
   data: string[][];
   /** When false, first data row is body (not MD header). Default true when omitted. */
   firstRowIsHeader?: boolean;
+  /** Surviving merged-cell spans (0-indexed inclusive), omitted when empty. */
+  merges?: CellMerge[];
 }
 
 /**
@@ -509,6 +519,7 @@ export const STORAGE_KEYS = {
   PREFS: (domain: string) => `prefs_${domain}`,
   PREFS_ENABLED: (domain: string) => `prefsEnabled_${domain}`,
   PREFS_PREFIX: 'prefs_',
+  PREFS_ENABLED_PREFIX: 'prefsEnabled_',
   PATTERN_PREFS: 'patternPrefs'
 } as const;
 

@@ -296,6 +296,27 @@ describe('ContentScriptClient Integration Tests', () => {
       expect(result).toEqual({ tables: mockTables });
     });
 
+    it('should forward extract options when provided', async () => {
+      mockChromeAPI.tabs.sendMessage = vi.fn((_tabId, message, callback) => {
+        expect(message).toEqual({
+          action: 'extractTables',
+          options: {
+            dropEmptyColumns: true,
+            fillMergedCells: true,
+            includeHidden: false
+          }
+        });
+        callback!({ tables: [] });
+      });
+
+      const result = await client.extractTables(1, 2000, {
+        dropEmptyColumns: true,
+        fillMergedCells: true,
+        includeHidden: false
+      });
+      expect(result).toEqual({ tables: [] });
+    });
+
     it('should use default timeout', async () => {
       mockChromeAPI.tabs.sendMessage = vi.fn((tabId, message, callback) => {
         setTimeout(() => callback!({ tables: [] }), 50);
@@ -347,6 +368,16 @@ describe('ContentScriptClient Integration Tests', () => {
 
       await client.clearHighlights(1);
       expect(mockChromeAPI.tabs.sendMessage).toHaveBeenCalled();
+    });
+
+    it('should respect custom timeout on flashTable, unflashTable, and clearHighlights', async () => {
+      mockChromeAPI.tabs.sendMessage = vi.fn(() => {
+        // Never invoke callback so timeout triggers
+      });
+
+      await expect(client.flashTable(1, 'fp-a', 50)).rejects.toThrow('sendMessage timeout');
+      await expect(client.unflashTable(1, 'fp-a', 50)).rejects.toThrow('sendMessage timeout');
+      await expect(client.clearHighlights(1, 50)).rejects.toThrow('sendMessage timeout');
     });
   });
 });
